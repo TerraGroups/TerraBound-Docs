@@ -1,0 +1,99 @@
+title: &siteTitle TerraBound
+baseURL: https://terragroups.github.io/TerraBound-Docs/
+defaultContentLanguage: en
+enableGitInfo: false
+enableRobotsTXT: true
+enableEmoji: true
+timeZone: UTC
+
+languages:
+  en:
+    label: English
+    locale: en-US
+    weight: 1
+    title: *siteTitle
+    params:
+      description: Offline-first administrative boundary resolution engine, SDKs, and data pipelines.
+    menus:
+      main:
+        - name: Engine Repo
+          url: https://github.com/TerraGroups/TerraBound
+          weight: 80
+          params:
+            icon: fa-brands fa-github
+        - name: Data Repo
+          url: https://github.com/TerraGroups/TerraBound-Data
+          weight: 90
+          params:
+            icon: fa-solid fa-database
+  zh:
+    label: 简体中文
+    locale: zh-CN
+    weight: 2
+    title: 辨疆 · TerraBound
+    hasCJKLanguage: true
+    params:
+      description: 离线行政区划逆地理编码、原精度边界查询引擎、多语言 SDK 与数据构建流水线文档。
+    menus:
+      main:
+        - name: 引擎仓库
+          url: https://github.com/TerraGroups/TerraBound
+          weight: 80
+          params:
+            icon: fa-brands fa-github
+        - name: 数据仓库
+          url: https://github.com/TerraGroups/TerraBound-Data
+          weight: 90
+          params:
+            icon: fa-solid fa-database
+
+markup:
+  tableOfContents:
+    endLevel: 4
+  goldmark:
+    renderer:
+      unsafe: true
+    parser:
+      attribute:
+        block: true
+      wrapStandAloneImageWithinParagraph: false
+    extensions:
+      passthrough:
+        enable: true
+        delimiters:
+          block:
+            - ['\[', '\]']
+            - ['$$', '$$']
+          inline:
+            - ['\(', '\)']
+            - ['$', '$']
+  highlight:
+    noClasses: false
+
+outputs:
+  home: [HTML, RSS, markdown, LLMS]
+  page: [HTML, markdown]
+  section: [HTML, RSS, print, markdown]
+
+params:
+  offline_search: true
+  github_repo: https://github.com/TerraGroups/TerraBound-Docs
+  github_branch: main
+  copyright:
+    authors: TerraBound Contributors
+    from_year: 2026
+  footer_center_info: 'MIT Licensed · Engine & Data Pipelines Documentation'
+  ui:
+    compare: true
+    preset: paper
+    preset_menu: [paper, slate, ink, terminal]
+    dark_mode: true
+    section_index: cards
+    sidebar_menu_foldable: true
+    sidebar_icon_policy: groups
+    backlinks: true
+    image_zoom: true
+
+module:
+  imports:
+    - path: github.com/pgsty/oink

@@ -1,0 +1,41 @@
+sections: [hero, cards, cta]
+
+hero:
+  align: center
+  eyebrow: 离线行政区划逆地理编码与边界查询引擎
+  title_lines:
+    - words: [{ text: 辨疆（TerraBound） }]
+    - words: [{ text: 完全离线的全球行政边界引擎。 }]
+  lead: 基于 Rust 构建的高性能多级行政区划解析与原精度 GeoJSON 边界查询引擎，提供全内存与 Mmap 按需解码双模式、C/Python SDK 以及独立的数据采集与多语言词典流水线。
+  actions:
+    - { label: 5 分钟快速上手, url: docs/getting-started/quickstart/, icon: fa-solid fa-rocket, style: primary }
+    - { label: 浏览完整文档, url: docs/, icon: fa-solid fa-book, style: ghost }
+
+cards:
+  eyebrow: 统一文档架构
+  title: 两大仓库，一本手册统一查阅
+  columns: 2
+  items:
+    - title: 查询引擎与服务（TerraBound）
+      desc: 全内存与 Mmap FlatGeobuf 双引擎架构、实测性能基线、FGB 编译器、LOD 视口流式输出、拓扑审计与跨平台发布打包。
+      icon: fa-solid fa-microchip
+      url: docs/engine/
+    - title: SDK 接入（C / C++ / Python）
+      desc: 稳定的 C ABI 动态/静态库、CMake 工程集成与零第三方依赖的 Python SDK 接入与排障指南。
+      icon: fa-solid fa-code
+      url: docs/sdk/
+    - title: 数据采集与词典（TerraBound-Data）
+      desc: Who's On First 下载、宽松许可多边形补洞、天地图中国权威边界替换、自定义 adm4 街镇导入与多语言词典数仓。
+      icon: fa-solid fa-database
+      url: docs/data-pipelines/
+    - title: 接口契约与数据规范
+      desc: Schema 1 GeoJSON 规范、HTTP/C ABI 接口字段、错误码、合规边界与生产部署运维规范。
+      icon: fa-solid fa-file-contract
+      url: docs/reference/schema/
+
+cta:
+  title: 5 分钟完成首次离线解析？
+  text: 使用内置 MIT 合成测试样本编译 FlatGeobuf，通过 CLI、HTTP、C 或 Python 立即体验点查询与边界回查。
+  label: 前往快速上手
+  url: docs/getting-started/quickstart/
+  style: primary

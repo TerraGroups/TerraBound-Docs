@@ -1,0 +1,41 @@
+sections: [hero, cards, cta]
+
+hero:
+  align: center
+  eyebrow: Offline-First Administrative Boundary Engine
+  title_lines:
+    - words: [{ text: TerraBound. }]
+    - words: [{ text: Resolve & query boundaries offline. }]
+  lead: High-performance Rust reverse geocoding and full-precision GeoJSON boundary lookup with InMemory & Mmap engines, C/Python SDKs, and reproducible ETL/i18n data pipelines.
+  actions:
+    - { label: Get Started, url: docs/getting-started/quickstart/, icon: fa-solid fa-rocket, style: primary }
+    - { label: Browse Docs, url: docs/, icon: fa-solid fa-book, style: ghost }
+
+cards:
+  eyebrow: Unified Documentation
+  title: Two repositories, one clear handbook
+  columns: 2
+  items:
+    - title: Engine & Server (TerraBound)
+      desc: InMemory & Mmap FlatGeobuf engines, CLI, Axum HTTP server, LOD viewport filtering, FGB compiler, and 2D topology auditing.
+      icon: fa-solid fa-microchip
+      url: docs/engine/
+    - title: SDK Integration (C / Python)
+      desc: Native C ABI dynamic/static libraries, CMake integration, and zero-dependency Python ctypes SDK with release verification.
+      icon: fa-solid fa-code
+      url: docs/sdk/
+    - title: Data & i18n Pipelines (TerraBound-Data)
+      desc: Who's On First acquisition, permissive boundary backfill, authoritative overlays (including Tianditu), and multi-language dictionary builds.
+      icon: fa-solid fa-database
+      url: docs/data-pipelines/
+    - title: Contracts & Schema Reference
+      desc: Schema 1 GeoJSON specification, HTTP/C ABI contracts, error codes, and production operations runbook.
+      icon: fa-solid fa-file-contract
+      url: docs/reference/schema/
+
+cta:
+  title: Ready to resolve your first coordinate?
+  text: Compile the bundled MIT synthetic fixture into FlatGeobuf and query it via CLI, HTTP, C, or Python in under 5 minutes.
+  label: Follow the Quickstart
+  url: docs/getting-started/quickstart/
+  style: primary
