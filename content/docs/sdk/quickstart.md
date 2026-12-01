@@ -8,7 +8,9 @@ This guide covers building the TerraBound C shared library (`terrabound_ffi`), i
 
 ---
 
-## 1. Build the Shared Library & Sample FGB
+## 1. Download a Release Archive or Build from Source
+
+> **Using Prebuilt Archives**: You can download prebuilt multi-architecture archives directly from [GitHub Releases](https://github.com/TerraGroups/TerraBound/releases) (e.g., `terrabound-v1.0.0-linux-amd64.tar.gz`, `terrabound-v1.0.0-linux-arm64.tar.gz`, `terrabound-v1.0.0-windows-amd64.zip`). Unpacked archives contain `bin/`, `lib/`, `include/terrabound.h`, `python/`, and `LICENSE` (with no extraneous docs or repository files), letting you skip building from source.
 
 ```bash
 # Build native shared library (terrabound_ffi) and FlatGeobuf compiler
@@ -77,7 +79,10 @@ When testing a custom release bundle containing real-world regions and i18n pack
 ### Install
 
 ```bash
-# Build and install a clean wheel (recommended for isolated/CI environments)
+# Install directly from an unpacked GitHub Release archive
+python -m pip install ./python
+
+# Or build and install a clean wheel from source (recommended for isolated/CI environments)
 python -m pip wheel --no-deps bindings/python -w temp/wheels
 python -m pip install temp/wheels/terrabound-*.whl
 

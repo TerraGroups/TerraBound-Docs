@@ -1,16 +1,52 @@
 ---
 title: "C / C++ 与 Python SDK 详细指南"
-description: "terrabound-ffi C ABI 内存管理、Python SDK 封装、动态库定位顺序与不可变发布包接入详解。"
+description: "terrabound-ffi C ABI 函数签名、输入/输出参数结构、Python SDK API 详解与多架构发布包接入规范。"
 weight: 20
 ---
 
-本手册面向需要在 C/C++、Python、移动端或嵌入式环境中集成 TerraBound 离线引擎的开发者。
+本手册面向需要在 C/C++、Python、移动端或嵌入式环境中集成 TerraBound 离线引擎的开发者，涵盖多架构发布包结构、C ABI（`ABI 1`）完整接口参数及 Python SDK API 参考。
 
 ---
 
-## 1. 支持平台与构建目标
+## 1. 预编译发布包（`v1.0.0+`）与构建目标
 
-本地快速构建当前宿主平台动态库与 FGB 编译器：
+### 1.1 GitHub Release 预编译归档包
+
+[GitHub Releases](https://github.com/TerraGroups/TerraBound/releases) 提供六个开箱即用的平台归档包及统一 `SHA256SUMS` 校验文件。包名统一使用 `<os>-<arch>` 标识（已去除构建三元组中的 `unknown` / `pc` / `msvc` / `apple-darwin` 冗余段）：
+
+| 发布归档文件（`v1.0.0`） | 适用平台与 CPU 架构 | 解压后目录结构与核心产物 |
+| --- | --- | --- |
+| `terrabound-v1.0.0-linux-amd64.tar.gz` | Linux x86-64（`amd64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.so` & `.a`、`python/`、`LICENSE` |
+| `terrabound-v1.0.0-linux-arm64.tar.gz` | Linux ARM64（`arm64` / AArch64） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.so` & `.a`、`python/`、`LICENSE` |
+| `terrabound-v1.0.0-windows-amd64.zip` | Windows x64（`amd64`） | `bin/`（含 `.exe` 与 `terrabound_ffi.dll`）、`include/terrabound.h`、`lib/`（`.dll.lib` / `.lib`）、`python/`、`LICENSE` |
+| `terrabound-v1.0.0-windows-arm64.zip` | Windows ARM64（`arm64`） | `bin/`（含 `.exe` 与 `terrabound_ffi.dll`）、`include/terrabound.h`、`lib/`（`.dll.lib` / `.lib`）、`python/`、`LICENSE` |
+| `terrabound-v1.0.0-macos-amd64.tar.gz` | Intel macOS（`amd64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.dylib` & `.a`、`python/`、`LICENSE` |
+| `terrabound-v1.0.0-macos-arm64.tar.gz` | Apple Silicon macOS（`arm64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.dylib` & `.a`、`python/`、`LICENSE` |
+
+解压后的纯净发布包目录结构示例（不包含 `docs/`、`CHANGELOG.md`、`examples/` 或样本数据集）：
+
+```text
+terrabound-v1.0.0-linux-amd64/
+├── LICENSE
+├── bin/
+│   ├── terrabound-FGBbuilder
+│   ├── terrabound-cli
+│   └── terrabound-server
+├── include/
+│   └── terrabound.h
+├── lib/
+│   ├── libterrabound_ffi.a
+│   └── libterrabound_ffi.so
+└── python/
+    ├── README.md
+    ├── pyproject.toml
+    └── terrabound/
+        └── __init__.py
+```
+
+### 1.2 从源码构建与交叉编译目标映射
+
+在宿主平台快速编译原生动态库与 FGB 编译器：
 
 ```bash
 cargo build --release --locked -p terrabound-ffi -p terrabound-FGBbuilder
@@ -18,52 +54,189 @@ cargo run --release --locked -p terrabound-FGBbuilder -- \
   --input data/sample/sample.geojson --output target/sample.fgb
 ```
 
-通过 `tools/build/build_sdk.py` 可交叉编译以下平台目标（桌面端含 CLI / Server / Builder / FFI，移动端含 FFI 静态库/动态库）：
+使用 `tools/build/build_sdk.py --target <TRIPLE>` 交叉编译、`tools/build/release_matrix.py archive` 打包时，内部工具链所需 Rust `--target` 三元组与最终发布包 `<os>-<arch>` 标识的对应关系如下：
 
-| Target | 适用平台 | 交付库文件 | 最低要求 |
+| 发布包标识 (`<os>-<arch>`) | Rust Target 三元组 (`--target`) | 适用平台 | 交付库文件 | 最低要求 |
+| --- | --- | --- | --- | --- |
+| `windows-amd64` | `x86_64-pc-windows-msvc` | Windows x64 | `.dll` / `.dll.lib` / `.lib` | Windows 10+，VC++ 运行库 |
+| `windows-arm64` | `aarch64-pc-windows-msvc` | Windows ARM64 | `.dll` / `.dll.lib` / `.lib` | Windows 10/11 ARM64 |
+| `linux-amd64` | `x86_64-unknown-linux-gnu` | Linux x86-64 | `.so` / `.a` | glibc 2.17+ |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | Linux ARM64 | `.so` / `.a` | glibc 2.17+ |
+| `linux-arm` | `armv7-unknown-linux-gnueabihf` | Linux ARMv7 hard-float | `.so` / `.a` | glibc 2.17+ |
+| `macos-amd64` | `x86_64-apple-darwin` | Intel macOS | `.dylib` / `.a` | macOS 11.0+ |
+| `macos-arm64` | `aarch64-apple-darwin` | Apple Silicon macOS | `.dylib` / `.a` | macOS 11.0+ |
+| `android-arm64` | `aarch64-linux-android` | Android arm64-v8a | `.so` / `.a` | Android API 24+ |
+| `android-arm` | `armv7-linux-androideabi` | Android armeabi-v7a | `.so` / `.a` | Android API 24+ |
+| `android-amd64` | `x86_64-linux-android` | Android x86_64 | `.so` / `.a` | Android API 24+ |
+| `ios-arm64` | `aarch64-apple-ios` | iOS 真机 ARM64 | `.a` | iOS 13.0+ |
+| `ios-sim-arm64` | `aarch64-apple-ios-sim` | Apple Silicon iOS 模拟器 | `.a` | iOS 13.0+ |
+| `ios-sim-amd64` | `x86_64-apple-ios` | Intel iOS 模拟器 | `.a` | iOS 13.0+ |
+
+---
+
+## 2. C ABI：版本探测与引擎生命周期管理
+
+头文件：[`crates/terrabound-ffi/include/terrabound.h`](https://github.com/TerraGroups/TerraBound/blob/main/crates/terrabound-ffi/include/terrabound.h)（`TB_ABI_VERSION = 1`）。建议在进程启动时打开一次 `tb_engine_t*` 句柄，跨只读工作线程并发复用。
+
+### 2.1 导出函数总览
+
+| C 函数签名 | 输入参数 | 返回值与内存约定 |
+| --- | --- | --- |
+| `uint32_t tb_abi_version(void)` | 无 | 返回 `1`（`TB_ABI_VERSION`）；任何调用前必须校验 |
+| `const char *tb_version(void)` | 无 | 返回静态只读 UTF-8 版本字符串（如 `"1.0.0"`），**不可**释放 |
+| `tb_engine_t *tb_engine_open_mmap_release(const char *manifest_path)` | `manifest_path`: `release.json` UTF-8 路径 | 成功返回非空句柄，校验失败/文件缺失返回 `NULL`；**生产推荐** |
+| `tb_engine_t *tb_engine_open_mmap(const char *path)` | `path`: 已校验 `.fgb` UTF-8 路径 | 成功返回非空句柄，头/索引校验失败返回 `NULL`（内置名） |
+| `tb_engine_t *tb_engine_open_in_memory_release(const char *manifest_path)` | `manifest_path`: `release.json` UTF-8 路径 | 全内存加载发布包及全部随包多语言词典；失败返回 `NULL` |
+| `tb_engine_t *tb_engine_open_in_memory(const char *path)` | `path`: `.geojson` 或 `.fgb` UTF-8 路径 | 全内存加载并构建 R\*-Tree；失败返回 `NULL` |
+| `int32_t tb_engine_set_cache_budget_bytes(const tb_engine_t *engine, size_t bytes)` | `engine`: 引擎句柄；`bytes`: LRU 几何缓存上限（字节；`0` 清空并禁用） | `0` 成功；`1` 当前为全内存模式（无操作）；`-1` `engine == NULL` |
+| `void tb_engine_close(tb_engine_t *engine)` | `engine`: 引擎句柄（允许传 `NULL`） | 所有查询结束后调用一次释放资源 |
+
+> **注意**：`mmap` 引擎运行期间，底层 `.fgb` 与发布目录文件必须保持只读不可变。更新数据时请写入新目录并新建句柄切换，切勿原地覆盖已打开文件。
+
+---
+
+## 3. C ABI：坐标反查行政区划（`tb_resolve_json`）
+
+```c
+int32_t tb_resolve_json(
+    const tb_engine_t *engine,
+    double lon,
+    double lat,
+    const char *options,
+    char *output,
+    size_t capacity,
+    size_t *required
+);
+```
+
+### 3.1 输入参数表
+
+| 参数 | 类型 | 必填 / 约束 | 说明 |
 | --- | --- | --- | --- |
-| `x86_64-pc-windows-msvc` | Windows x64 | `.dll` / `.dll.lib` / `.lib` | Windows 10+，VC++ 运行库 |
-| `aarch64-pc-windows-msvc` | Windows ARM64 | `.dll` / `.dll.lib` / `.lib` | Windows 10/11 ARM64 |
-| `x86_64-unknown-linux-gnu` | Linux x86-64 | `.so` / `.a` | glibc 2.17+ |
-| `aarch64-unknown-linux-gnu` | Linux ARM64 | `.so` / `.a` | glibc 2.17+ |
-| `armv7-unknown-linux-gnueabihf` | Linux ARMv7 hard-float | `.so` / `.a` | glibc 2.17+ |
-| `x86_64-apple-darwin` | Intel macOS | `.dylib` / `.a` | macOS 11.0+ |
-| `aarch64-apple-darwin` | Apple Silicon macOS | `.dylib` / `.a` | macOS 11.0+ |
-| `aarch64-linux-android` | Android arm64-v8a | `.so` / `.a` | Android API 24+ |
-| `armv7-linux-androideabi` | Android armeabi-v7a | `.so` / `.a` | Android API 24+ |
-| `x86_64-linux-android` | Android x86_64 | `.so` / `.a` | Android API 24+ |
-| `aarch64-apple-ios` | iOS 真机 ARM64 | `.a` | iOS 13.0+ |
-| `aarch64-apple-ios-sim` | Apple Silicon iOS 模拟器 | `.a` | iOS 13.0+ |
-| `x86_64-apple-ios` | Intel iOS 模拟器 | `.a` | iOS 13.0+ |
+| `engine` | `const tb_engine_t *` | 必填，非空 | 已打开的引擎句柄 |
+| `lon` | `double` | 必填，`[-180.0, 180.0]` 有限浮点数 | 经度（NaN / Inf 或越界返回 `-2`） |
+| `lat` | `double` | 必填，`[-90.0, 90.0]` 有限浮点数 | 纬度（NaN / Inf 或越界返回 `-2`） |
+| `options` | `const char *` | 可选（传 `NULL` 使用默认值） | UTF-8 JSON 字符串，字段详见下表 |
+| `output` | `char *` | 探测长度时可传 `NULL` | 接收结果 JSON 的调用方缓冲区（不可与输入指针重叠） |
+| `capacity` | `size_t` | 探测长度时传 `0` | `output` 可用字节容量 |
+| `required` | `size_t *` | 必填，非空 | 写回完整 JSON 所需字节数（**含结尾 `\0`**）；发生错误时写回 `0` |
 
----
+`options` JSON 字段（均为可选）：
 
-## 2. 引擎初始化与加载模式
-
-头文件位于 [`crates/terrabound-ffi/include/terrabound.h`](https://github.com/TerraGroups/TerraBound/blob/main/crates/terrabound-ffi/include/terrabound.h)。建议在应用启动时初始化一次引擎句柄，并在整个进程生命周期内并发只读复用：
-
-| 函数 | 加载模式 | 语言词典 | 适用场景 |
+| 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `tb_engine_open_mmap_release(manifest)` | `mmap` 按需读取 | 自动校验并加载随包词典 | **生产推荐**（低内存、SHA-256 完整性校验） |
-| `tb_engine_open_mmap(fgb_path)` | `mmap` 按需读取 | 无外部词典 | 直接加载已编译的 `.fgb`（内置中/英/本地名） |
-| `tb_engine_open_in_memory_release(manifest)` | 全内存加载 | 自动校验并加载随包词典 | 内存充裕、追求极限热查吞吐 |
-| `tb_engine_open_in_memory(path)` | 全内存加载 | 无外部词典 | 直接加载 GeoJSON 或小规模 `.fgb` |
+| `coord_type` | `string` | `"wgs84"` | 输入坐标系：`"wgs84"`、`"gcj02"`、`"bd09"` |
+| `allow_snap` | `bool` | `true` | 是否启用近岸/岛屿测地线吸附；严格判定面内命中须设为 `false` |
+| `snap_threshold_meters` | `number` | `50000.0` | 最大吸附半径（米），有效范围 `(0, 100000]` |
+| `lang` | `string \| null` | `null` | 目标语言代码（如 `"zh"`、`"zh-hk"`、`"en"`、`"ja"`、`"fr"`），决定 `display_names` 与多语言格式化地址 |
 
-> **注意**：在引擎句柄打开期间，底层 `.fgb` 与发布目录文件必须保持只读不可变。更新数据时请打包到新目录后切换句柄，切勿原地覆盖已打开的 `.fgb`。
+### 3.2 返回状态码
+
+| 状态码 | 含义与调用方处理 |
+| --- | --- |
+| `0` | 成功：`output[0..required-1]` 为完整 NUL 结尾 UTF-8 JSON |
+| `1` | `output` 缓冲区不足（或 `output == NULL` 探测模式）：按 `*required` 分配内存后重试 |
+| `-1` | 指针契约错误（`engine == NULL`、`required == NULL`、`capacity > 0` 但 `output == NULL`，或非 UTF-8） |
+| `-2` | 坐标越界/非有限数值，或 `options` JSON / 参数非法 |
+| `-3` | 内部 JSON 序列化失败 |
+
+### 3.3 返回 JSON 字段结构（`ResolveResult`）
+
+| 字段 | JSON 类型 | 说明 |
+| --- | --- | --- |
+| `stable_id` | `string \| null` | 命中的最深层实体唯一标识（`disputed_area` / `no_match` 时为 `null`） |
+| `match_type` | `string` | `"exact"`（精确命中）、`"nearest_snap"`（边界吸附）、`"disputed_area"`（严格模式跨界微缝隙）、`"no_match"`（未命中） |
+| `resolved_level` | `integer \| null` | 命中深度：`0` (`adm0`) .. `4` (`adm4`)；未命中/争议区为 `null` |
+| `formatted_address` | `string` | 按目标 `lang` 格式化的完整行政地址 |
+| `formatted_address_en` | `string` | 标准英文完整地址（由小到大逗号分隔） |
+| `adm0` | `AdminUnit` | 国家/地区层级（必存在；未命中或争议区时 `adm0.code == "ZZ"`） |
+| `adm1` .. `adm4` | `AdminUnit` | 省/州、市、区县、街镇层级对象（为 `None` 时字段省略不输出） |
+| `hierarchy_codes` | `string[]` | 从 `adm0` 到最深层级的 `code` 数组；`no_match`/`disputed_area` 时为 `[]` |
+| `display_names` | `object` | 各层级译名映射 `{"adm0": {"name": "...", "language": "..."}, ...}` |
+| `snap_distance_meters` | `number` | 到最近边界的测地线距离（仅 `nearest_snap` / `disputed_area` 时存在） |
+| `latency_us` | `integer` | 本次查询耗时（微秒） |
+
+其中 `AdminUnit` 对象包含：`stable_id`（`string`）、`code_scheme`（`string`）、`code`（`string`）、`name`（`{"zh": "...", "en": "...", "local"?: "..."}`）与可选 `local_type`（`string`）。
+
+完整返回 JSON 示例：
+
+```json
+{
+  "stable_id": "sample_district",
+  "display_names": {
+    "adm0": { "name": "Synthetic", "language": "en" },
+    "adm1": { "name": "Sample Province", "language": "en" },
+    "adm3": { "name": "Sample District", "language": "en" }
+  },
+  "match_type": "exact",
+  "resolved_level": 3,
+  "formatted_address": "Synthetic Sample Province Sample District",
+  "formatted_address_en": "Sample District, Sample Province, Synthetic",
+  "adm0": {
+    "stable_id": "sample_country",
+    "code_scheme": "synthetic",
+    "code": "XX",
+    "name": { "zh": "合成国家", "en": "Synthetic", "local": "Synthetic" }
+  },
+  "adm1": {
+    "stable_id": "sample_province",
+    "code_scheme": "synthetic",
+    "code": "XX-01",
+    "name": { "zh": "样本省", "en": "Sample Province", "local": "Sample Province" }
+  },
+  "adm3": {
+    "stable_id": "sample_district",
+    "code_scheme": "synthetic",
+    "code": "XX-01-01",
+    "name": { "zh": "样本区", "en": "Sample District", "local": "Sample District" }
+  },
+  "hierarchy_codes": ["XX", "XX-01", "XX-01-01"],
+  "latency_us": 18
+}
+```
 
 ---
 
-## 3. 坐标反查行政区划（`tb_resolve_json`）
+## 4. C ABI：完整原精度边界反查（`tb_boundary_json`）
 
-- `options` 支持 `coord_type`（`wgs84` / `gcj02` / `bd09`）、`allow_snap`（默认 `true`；严格判定面内命中请设为 `false`）、`snap_threshold_meters`（默认 `50000`，上限 `100000`）与 `lang`。
-- 返回状态码：`0` 成功；`1` 缓冲区不足（按写回的 `required` 字节数扩容重试，`required` 含结尾 `\0`）；`-1` 空指针/参数契约错误；`-2` 非法坐标（如经度 `200`）或非法选项；`-3` 序列化错误。
-- **结果消费要点**：先判断 `match_type`（`exact` / `nearest_snap` / `no_match`）与 `resolved_level`。当 `match_type == "no_match"` 时，`stable_id` 与 `resolved_level` 均为 `null`，`adm0.code` 为占位码 `"ZZ"`，不可将 `"ZZ"` 当作真实国家。
+```c
+int32_t tb_boundary_json(const tb_engine_t *engine, const char *query, tb_json_t **result);
+const char *tb_json_data(const tb_json_t *result);
+size_t tb_json_length(const tb_json_t *result);
+void tb_json_free(tb_json_t *result);
+```
 
----
+### 4.1 输入参数与 `query` JSON 筛选字段
 
-## 4. 按 `stable_id` / 代码 / 名称反查完整边界（`tb_boundary_json`）
+- `engine`：已打开的引擎句柄（必填）。
+- `query`：UTF-8 JSON 字符串（`BoundaryQuery`）；**传 `NULL` 或 `"{}"` 表示显式导出全库全部要素**。若传入非空白查询，须至少提供以下一个非空白字段，**传入未知字段或空白字符串将返回 `-2`**：
 
-支持筛选字段：`stable_id`、`adm0`、`code_scheme`、`code`、`name`、`adm1`、`adm2`、`adm3`、`adm4`、`bbox`、`max_level`（不支持未知或空白字段）。推荐直接用点查询返回的 `stable_id` 精确取回对应实体边界：
+| `query` 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `stable_id` | `string` | 精确实体唯一标识（推荐直接复用 `tb_resolve_json` 返回值，$O(1)$ 命中） |
+| `adm0` | `string` | 国家/地区 `adm0.code`（如 `"CN"`、`"FR"`、`"US"`） |
+| `code_scheme` | `string` | 代码体系标识（如 `"gb2260"`、`"wof"`、`"synthetic"`） |
+| `code` | `string` | 行政代码（如 `"440305"`） |
+| `name` | `string` | 政区中/英/本地名称或常用后缀简称（大小写无关） |
+| `adm1` / `adm2` / `adm3` / `adm4` | `string` | 各上级/本级名称或代码消歧条件 |
+| `bbox` | `number[4]` | 视口包围盒 `[min_lon, min_lat, max_lon, max_lat]`（WGS-84 范围且 `min_lon <= max_lon`） |
+| `max_level` | `integer` | 最大行政深度限制：`0`..=`4` |
+
+### 4.2 返回状态码与输出结构
+
+| 状态码 | 含义 |
+| --- | --- |
+| `0` | 成功：`*result` 指向完整原精度 GeoJSON `FeatureCollection` UTF-8 缓冲；须使用 `tb_json_free` 释放 |
+| `-1` | 指针契约错误（`engine == NULL`、`result == NULL`、`*result` 未先清空为 `NULL` 等） |
+| `-2` | `query` 非法 JSON、包含未知字段、空白过滤条件、越界 `bbox` 或 `max_level > 4` |
+| `-3` | JSON 序列化错误 |
+| `-4` | 完整结果缓冲区分配或长度超出限制 |
+
+输出 JSON 为标准 RFC 7946 `FeatureCollection`：
+- 顶层：`{"type": "FeatureCollection", "numberReturned": <usize>, "features": [...]}`
+- 每个 `Feature` 包含：`type` (`"Feature"`)、`id` (`stable_id`)、`bbox` (`[f64; 4]`)、`geometry` (`{"type": "MultiPolygon", "coordinates": ...}`)、以及 `properties`（`schema_version`、`id`、`stable_id`、`source_id`、`code`、`name`、`name_en`、`level`、`formatted_address`、`formatted_address_en`、`adm0`、`adm1`..`adm4`、`centroid` `[lon, lat]`）。
+
+C 示例调用代码：
 
 ```c
 tb_json_t *res = NULL;
@@ -76,11 +249,11 @@ if (tb_boundary_json(engine, q, &res) == 0) {
 }
 ```
 
-> **内存与大结果说明**：`tb_boundary_json` 会在 SDK 内部一次性分配完整 GeoJSON 结果内存（无流式分块）；低内存设备上请避免传 `NULL`/`{}` 导出全库，应通过 `stable_id`、`code`、`bbox` 或 `max_level` 限定查询范围，并可通过 `tb_engine_set_cache_budget_bytes` 调整 `mmap` 缓存上限。
+> **内存说明**：`tb_boundary_json` 会在 SDK 内部一次性分配完整结果内存（无流式分页）；低内存设备上请务必通过 `stable_id`、`code`、`bbox` 或 `max_level` 限定查询范围，并通过 `tb_engine_set_cache_budget_bytes` 控制 `mmap` 缓存上限。
 
-### 独立 C 示例编译运行
+### 4.3 独立 C 示例编译运行
 
-[`examples/sdk/sdk_example.c`](https://github.com/TerraGroups/TerraBound/blob/main/examples/sdk/sdk_example.c) 与 [`examples/sdk/CMakeLists.txt`](https://github.com/TerraGroups/TerraBound/blob/main/examples/sdk/CMakeLists.txt) 默认支持仓库公开样本（`target/sample.fgb`、`data/sample/sample.geojson` 或打包后的样本 `release.json`）：
+[`examples/sdk/sdk_example.c`](https://github.com/TerraGroups/TerraBound/blob/main/examples/sdk/sdk_example.c) 与 [`examples/sdk/CMakeLists.txt`](https://github.com/TerraGroups/TerraBound/blob/main/examples/sdk/CMakeLists.txt) 支持源码仓与解压后的发布包目录：
 
 ```bash
 cmake -S examples/sdk -B temp/cmake-sdk -DTERRABOUND_ROOT=.
@@ -88,40 +261,80 @@ cmake --build temp/cmake-sdk --config Release
 ./temp/cmake-sdk/Release/sdk_example target/sample.fgb target/out.geojson
 ```
 
-如需验证包含特定国家与多语言词典的真实数据包，可通过 `--lon`、`--lat`、`--lang`、`--expect-id`、`--query`、`--expect-count` 覆盖预期条件。
-
 ---
 
-## 5. Python SDK 安装、库定位与排障
+## 5. Python SDK 安装、库定位与完整 API 参考
 
-### 安装方式
+### 5.1 安装方式
 
 ```bash
-# 构建标准 wheel 并安装（CI 与独立虚拟环境推荐）
+# 方式 A：从 GitHub Release 解压后的发布目录安装（目录内自带 python/）
+python -m pip install ./python
+
+# 方式 B：从源码仓构建 wheel 安装
 python -m pip wheel --no-deps bindings/python -w temp/wheels
 python -m pip install temp/wheels/terrabound-*.whl
 
-# 或源码仓开发模式安装
+# 方式 C：源码仓开发模式安装
 python -m pip install -e bindings/python
 ```
 
-### 原生动态库选择优先级
+### 5.2 原生动态库定位优先级
 
-`TerraBoundEngine` 按以下顺序定位 `terrabound_ffi` 动态库，并可通过 `tb.library_path` 核查实际加载文件：
-1. 显式传入的 `library_path=...` 参数（不存在立即抛 `FileNotFoundError`）；
-2. 环境变量 `TERRABOUND_LIB`（设置了但文件缺失时立即抛 `FileNotFoundError`，不会静默回退到其他目录）；
-3. `release=True` 时发布包目录内的 `bin/` 或 `lib/`；
-4. 源码仓内运行时自动扫描 `target/release` 与 `target/debug`——若两者同时存在，**优先选择修改时间更新的构建产物**，避免旧 `release` 动态库遮蔽刚编译的 `debug` 动态库。
-5. 加载后自动校验 `tb_abi_version() == 1`，版本错配抛出 `TerraBoundError("ABI mismatch: ...")`。
+`TerraBoundEngine` 按以下顺序定位 `terrabound_ffi` 动态库，可通过只读属性 `tb.library_path` 核查实际路径：
+1. 显式 `library_path=...` 参数（不存在立即抛 `FileNotFoundError`）；
+2. 环境变量 `TERRABOUND_LIB`（路径缺失立即抛 `FileNotFoundError`，不静默回退）；
+3. `release=True` 时 `release.json` 同级目录下的 `bin/` 或 `lib/`；
+4. 源码仓内自动扫描 `target/release` 与 `target/debug`（两者同时存在时优先选择修改时间更新的产物）。
+5. 自动校验 `tb_abi_version() == 1`（`EXPECTED_ABI_VERSION`），不匹配时抛出 `TerraBoundError`。
+
+### 5.3 Python API 输入参数与返回值详解
+
+#### `TerraBoundEngine(path, *, mode="in_memory", release=False, cache_mb=None, library_path=None)`
+
+| 参数 | 类型与默认值 | 说明 |
+| --- | --- | --- |
+| `path` | `str \| Path`（必填） | 数据集路径（`.fgb` / `.geojson`），或当 `release=True` 时传 `release.json` 路径 |
+| `mode` | `str = "in_memory"` | 执行模式：`"in_memory"` 或 `"mmap"`（非法值抛 `ValueError`） |
+| `release` | `bool = False` | 设为 `True` 时将 `path` 视为 `release.json`，校验全部文件 SHA-256 并加载随包词典 |
+| `cache_mb` | `int \| None = None` | 仅在 `mode="mmap"` 时生效，设置 LRU 几何缓存上限（MiB；默认 64 MiB） |
+| `library_path` | `str \| Path \| None = None` | 显式指定原生动态库路径 |
+
+- 只读属性：`tb.library_path -> Path`、`tb.version -> str`（静态库版本字符串）。
+- 资源管理：支持 `with TerraBoundEngine(...) as tb:` 上下文管理，或显式调用 `tb.close()`。
+
+#### `tb.resolve(lon, lat, *, coord_type="wgs84", allow_snap=True, snap_threshold_meters=50000.0, lang=None) -> dict`
+
+| 参数 | 类型与默认值 | 说明 |
+| --- | --- | --- |
+| `lon`, `lat` | `float`（必填） | 经度 `[-180, 180]`、纬度 `[-90, 90]` |
+| `coord_type` | `str = "wgs84"` | `"wgs84"` / `"gcj02"` / `"bd09"` |
+| `allow_snap` | `bool = True` | 是否允许边界吸附 |
+| `snap_threshold_meters` | `float = 50000.0` | 最大吸附距离（米，上限 `100000.0`） |
+| `lang` | `str \| None = None` | 目标语言代码（如 `"zh"`、`"zh-hk"`、`"en"`、`"ja"`） |
+
+- **返回值**：解析为 Python `dict`，键与上文 [`ResolveResult` 返回 JSON 字段表](#33-返回-json-字段结构resolveresult) 完全一致；失败（如越界坐标）抛出 `TerraBoundError`。
+
+#### `tb.boundary(query=None) -> dict`
+
+| 参数 | 类型与默认值 | 说明 |
+| --- | --- | --- |
+| `query` | `dict \| None = None` | 筛选字典，支持键同 [`BoundaryQuery` 筛选字段表](#41-输入参数与-query-json-筛选字段)；`None` 或 `{}` 导出全库 |
+
+- **返回值**：标准 GeoJSON `FeatureCollection` 字典（`{"type": "FeatureCollection", "numberReturned": int, "features": [...]}`）。
+
+#### 缓存控制方法
+
+- `tb.set_cache_budget_bytes(num_bytes: int) -> bool`：动态调整 `mmap` LRU 缓存字节上限（`0` 清空并禁用；返回 `True` 表示生效，`False` 表示当前为 `in_memory` 模式）。
+- `tb.set_cache_budget_mb(mb: int) -> bool`：按 MiB 调整缓存预算的便捷封装。
 
 ```python
 from terrabound import TerraBoundEngine
 
-with TerraBoundEngine("target/sample.fgb", mode="mmap") as tb:
-    print("Loaded library:", tb.library_path)
-    hit = tb.resolve(0.5, 0.5, allow_snap=False)
+with TerraBoundEngine("target/sample.fgb", mode="mmap", cache_mb=64) as tb:
+    print("Loaded library:", tb.library_path, "version:", tb.version)
+    hit = tb.resolve(0.5, 0.5, allow_snap=False, lang="zh")
+    assert hit["match_type"] == "exact"
     boundary = tb.boundary({"stable_id": hit["stable_id"]})
     assert boundary["numberReturned"] == 1
 ```
-
-也可直接运行独立示例脚本：`python examples/sdk/python_example.py target/sample.fgb`。

@@ -8,7 +8,9 @@ weight: 10
 
 ---
 
-## 1. 编译动态库与示例 FGB
+## 1. 下载预编译发布包或从源码编译
+
+> **使用预编译包**：也可直接从 [GitHub Releases](https://github.com/TerraGroups/TerraBound/releases) 下载对应平台与架构归档（如 `terrabound-v1.0.0-linux-amd64.tar.gz`、`terrabound-v1.0.0-linux-arm64.tar.gz`、`terrabound-v1.0.0-windows-amd64.zip` 等）。解压后的目录结构为 `bin/`（CLI / Server / FGBbuilder 及 Windows `.dll`）、`lib/`、`include/terrabound.h` 与 `python/`（无多余文档/源码文件），可直接跳过本节源码编译步骤。
 
 ```bash
 # 编译原生动态库（terrabound_ffi）与 FlatGeobuf 编译器
@@ -77,7 +79,10 @@ cmake --build temp/cmake-sdk --config Release
 ### 安装
 
 ```bash
-# 构建并安装干净 wheel（推荐用于隔离/CI 环境）
+# 从 GitHub Release 解压目录直接安装
+python -m pip install ./python
+
+# 或从源码仓构建并安装干净 wheel（推荐用于隔离/CI 环境）
 python -m pip wheel --no-deps bindings/python -w temp/wheels
 python -m pip install temp/wheels/terrabound-*.whl
 

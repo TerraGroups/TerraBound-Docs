@@ -151,5 +151,5 @@ python tools/build/inspect_sdk.py dist/sdk-builds
 | `pack --lod-dir <DIR>` | 与 `--data` 二选一 | 包含 `boundaries.fgb`（须与 `dataset-binding.json` 匹配）及 `boundaries_l0.fgb`..`boundaries_l2.fgb` 的 LOD 目录 |
 | `pack --i18n <DIR>` | 是 | 由 `prepare_release_languages.py` 生成的语言包目录 |
 | `pack --provenance <PATH>` | 是 | 上游来源清单 `provenance.json` |
-| `pack --output-root <DIR>` | 是 | 输出根目录（生成 `<output-root>/<target>/release.json`） |
-| `archive <DIRECTORY> <OUTPUT>` | 是 | 将 `<DIRECTORY>` 打包为确定性元数据的 `.zip` 或 `.tar.gz` 压缩包 |
+| `pack --output-root <DIR>` | 是 | 输出根目录（生成 `<output-root>/<target>/release.json`，仅保留运行必需产物，不包含 `docs/`、`CHANGELOG.md`、`Cargo.lock` 或 `examples/`） |
+| `archive <DIRECTORY> <OUTPUT>` | 是 | 将 `<DIRECTORY>` 打包为确定性元数据的 `.zip` 或 `.tar.gz` 压缩包，归档前缀自动映射为干净的 `<os>-<arch>` 名称（例如 `terrabound-1.0.0-linux-amd64`，不含 `unknown`） |

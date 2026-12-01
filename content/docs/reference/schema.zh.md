@@ -4,7 +4,7 @@ description: "Schema 1 GeoJSON 字段定义、FlatGeobuf 编码、HTTP 接口、
 weight: 10
 ---
 
-本文档定义 TerraBound 0.1.0 的数据格式（Schema 1）、空间判定与结果契约、HTTP API、C ABI（ABI 1）及部署运维规范。
+本文档定义 TerraBound 1.0.0 的数据格式（Schema 1）、空间判定与结果契约、HTTP API 输入输出参数表、C ABI（ABI 1）及部署运维规范。
 
 ---
 
@@ -20,7 +20,7 @@ weight: 10
 | `stable_id` | `string` | 实体全局唯一标识，非空，最多 512 UTF-8 字节 |
 | `source_id` | `string` | 上游来源标识，非空，最多 512 UTF-8 字节 |
 | `adm0` | `AdminUnit` | 必填；`code` 为 2 位大写 ISO 3166-1 alpha-2（国家/地区） |
-| `adm1` / `adm2` / `adm3` / `adm4` | `AdminUnit \| null` | 国际标准化 5 层结构定义（ADM1=省/州，ADM2=地级市/macrocounty，ADM3=区县/county，ADM4=乡镇/街道；标准 WOF 构建最深至 `adm3`，可通过 `layers.township` 自定义导入并加载 `adm4`，用法与风险见配套 `TerraBound-Data` 项目的 `etl/README.zh.md` §3） |
+| `adm1` / `adm2` / `adm3` / `adm4` | `AdminUnit \| null` | 国际标准化 5 层结构定义（ADM1=省/州，ADM2=地级市/macrocounty，ADM3=区县/county，ADM4=乡镇/街道；标准 WOF 构建最深至 `adm3`，可通过 `layers.township` 自定义导入并加载 `adm4`，用法与风险见 [ETL 与边界构建文档](../../data-pipelines/etl-boundaries/)） |
 | `code` / `level` | `string / u8` | 可选派生字段；若提供则必须与主层级一致（`0..=4`） |
 
 `AdminUnit` 结构：
@@ -94,34 +94,170 @@ weight: 10
 - **磁盘单文件与内存单实例共用（`boundaries.fgb`）**：`boundaries.fgb` 即为 `0.0°` 无损全层级 `.fgb`，与单独执行 `--output <file.fgb>` 生成的主库完全等价，**无需在磁盘上额外保存第二份主库 `.fgb`**；`MultiLodEngine` 在进程内通过 `Arc` 让 `primary` 与 `levels[L3]` 共用同一个引擎实例（共享同一份 `mmap` 映射与 LRU 缓存），CLI、C/Python SDK 及打包脚本亦可直接指定 `boundaries.fgb`。
 - **词典挂载**：`--lod-dir` 可与 `--i18n <DIR>` 组合使用，启动时自动校验 `manifest.json` 摘要并将多语言词典加载至主引擎，词典缺失或校验失败均立即报错退出。
 
-### 3.2 可运行请求与响应示例（基于公开样本 `target/sample.fgb`）
+### 3.2 各接口输入参数与返回参数详解
+
+所有 JSON 接口统一封装外层信封：`{"code": <i32>, "message": "<string>", "data": <object?>}`（成功时 `code = 0, message = "success"`）。
+
+#### 1) `GET /health` —— 健康检查
+
+- **输入参数**：无
+- **返回参数（`data`）**：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `status` | `string` | 固定为 `"ok"` |
+| `mode` | `string` | 引擎模式：`"in_memory"` 或 `"mmap"` |
+| `primary_source` | `string` | 主引擎来源：`"explicit"`、`"l3"`，或降级档位 `"l2"` / `"l1"` / `"l0"` |
+| `feature_count` | `integer` | 主引擎已加载行政面总数 |
+| `uptime_seconds` | `integer` | 进程运行时长（秒） |
+| `version` | `string` | 服务端版本号（如 `"1.0.0"`） |
+
+```json
+{"code":0,"message":"success","data":{"status":"ok","mode":"mmap","primary_source":"l3","feature_count":47172,"uptime_seconds":128,"version":"1.0.0"}}
+```
+
+#### 2) `GET /api/v1/info` —— 数据集与缓存信息
+
+- **输入参数**：无
+- **返回参数（`data`）**：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `version` | `string` | 服务端版本号 |
+| `mode` | `string` | `"in_memory"` 或 `"mmap"` |
+| `primary_source` | `string` | 主引擎来源标识 |
+| `feature_count` | `integer` | 主引擎行政面数量 |
+| `bounds` | `number[4] \| null` | 数据集外包矩形 `[min_lon, min_lat, max_lon, max_lat]` |
+| `loaded_languages` | `string[]` | 已加载多语言词典代码列表（如 `["en","ja","zh"]`） |
+| `loaded_lods` | `string[]` | 已挂载 LOD 档位（如 `["l0","l1","l2","l3"]`） |
+| `mmap_stats` | `object \| null` | `in_memory` 模式为 `null`；`mmap` 模式返回 `{"features", "geometry_decodes", "cache_entries", "cache_weight_bytes", "cache_budget_bytes"}` |
+| `uptime_seconds` | `integer` | 进程运行时长（秒） |
+
+#### 3) `POST /api/v1/resolve` —— 单点坐标逆地理编码
+
+- **请求头**：`Content-Type: application/json`（请求体上限 `256 KiB`）
+- **输入参数（JSON Body）**：
+
+| 字段 | 类型 | 必填 / 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `longitude` | `number` | **必填** | 经度，须为有限浮点数 `[-180.0, 180.0]` |
+| `latitude` | `number` | **必填** | 纬度，须为有限浮点数 `[-90.0, 90.0]` |
+| `coord_type` | `string` | 可选，默认 `"wgs84"` | 输入坐标系：`"wgs84"`、`"gcj02"`、`"bd09"` |
+| `allow_snap` | `bool` | 可选，默认 `true` | 近海/岛屿是否吸附；严格判定面内命中请传 `false` |
+| `snap_threshold_meters` | `number` | 可选，默认 `50000.0` | 最大吸附距离（米），有效范围 `(0, 100000]` |
+| `lang` | `string \| null` | 可选，默认 `null` | 目标语言代码（如 `"zh"`、`"zh-hk"`、`"en"`、`"ja"`、`"fr"`） |
+
+- **返回参数（`data`: `ResolveResult`）**：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `stable_id` | `string \| null` | 命中最深层实体唯一标识（`disputed_area` / `no_match` 时为 `null`） |
+| `match_type` | `string` | `"exact"` \| `"nearest_snap"` \| `"disputed_area"` \| `"no_match"` |
+| `resolved_level` | `integer \| null` | 命中层级：`0` (`adm0`) .. `4` (`adm4`)；未命中时为 `null` |
+| `formatted_address` | `string` | 按目标 `lang` 格式化的完整行政地址 |
+| `formatted_address_en` | `string` | 英文完整地址 |
+| `adm0` | `AdminUnit` | 国家/地区结构（必存在；未命中/争议区 `adm0.code == "ZZ"`） |
+| `adm1` .. `adm4` | `AdminUnit` | 省、市、区县、街镇结构（无对应层级时省略字段） |
+| `hierarchy_codes` | `string[]` | 从 `adm0` 到最深层的 `code` 链路；未命中时为 `[]` |
+| `display_names` | `object` | 各层级译名及实际生效语种：`{"adm0": {"name": "...", "language": "..."}, ...}` |
+| `snap_distance_meters` | `number` | 吸附/参考边界测地线距离（仅 `nearest_snap` / `disputed_area` 返回） |
+| `latency_us` | `integer` | 查询执行耗时（微秒） |
 
 ```bash
-# 1. 单点精确命中（Exact）
 curl -s -X POST http://127.0.0.1:8080/api/v1/resolve \
   -H "Content-Type: application/json" \
-  -d '{"longitude":0.5,"latitude":0.5,"allow_snap":false}'
-# => {"code":0,"message":"success","data":{"stable_id":"sample_district","match_type":"exact","resolved_level":3,...}}
+  -d '{"longitude":0.5,"latitude":0.5,"allow_snap":false,"lang":"zh"}'
+```
 
-# 2. 单点未命中（NoMatch，注意 resolved_level=null 且 adm0.code="ZZ" 为占位码）
-curl -s -X POST http://127.0.0.1:8080/api/v1/resolve \
-  -H "Content-Type: application/json" \
-  -d '{"longitude":10.0,"latitude":10.0,"allow_snap":false}'
-# => {"code":0,"message":"success","data":{"stable_id":null,"match_type":"no_match","resolved_level":null,"adm0":{"code":"ZZ",...},...}}
+完整返回示例：
 
-# 3. 含非法坐标项的批量查询（单点错误内联在对应 index，HTTP 仍为 200）
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "stable_id": "sample_district",
+    "display_names": {
+      "adm0": { "name": "合成国家", "language": "zh" },
+      "adm1": { "name": "样本省", "language": "zh" },
+      "adm3": { "name": "样本区", "language": "zh" }
+    },
+    "match_type": "exact",
+    "resolved_level": 3,
+    "formatted_address": "合成国家 样本省 样本区",
+    "formatted_address_en": "Sample District, Sample Province, Synthetic",
+    "adm0": {
+      "stable_id": "sample_country",
+      "code_scheme": "synthetic",
+      "code": "XX",
+      "name": { "zh": "合成国家", "en": "Synthetic", "local": "Synthetic" }
+    },
+    "adm1": {
+      "stable_id": "sample_province",
+      "code_scheme": "synthetic",
+      "code": "XX-01",
+      "name": { "zh": "样本省", "en": "Sample Province", "local": "Sample Province" }
+    },
+    "adm3": {
+      "stable_id": "sample_district",
+      "code_scheme": "synthetic",
+      "code": "XX-01-01",
+      "name": { "zh": "样本区", "en": "Sample District", "local": "Sample District" }
+    },
+    "hierarchy_codes": ["XX", "XX-01", "XX-01-01"],
+    "latency_us": 18
+  }
+}
+```
+
+#### 4) `POST /api/v1/batch_resolve` —— 批量坐标解析
+
+- **输入参数（JSON Body）**：`{"points": [ResolveRequest, ...]}`，要求 `1 <= points.length <= 1000`（单次响应预算 `4 MiB`）。
+- **返回参数（`data`: `BatchItem[]`）**：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `index` | `integer` | 对应请求 `points` 数组下标（`0`-based） |
+| `result` | `ResolveResult` | 该点解析成功时返回，字段同单点 `resolve` |
+| `error` | `{"code": i32, "message": string}` | 单点越界/参数错误时内联返回（不中断其余点，整批 HTTP 仍为 `200`） |
+
+```bash
 curl -s -X POST http://127.0.0.1:8080/api/v1/batch_resolve \
   -H "Content-Type: application/json" \
   -d '{"points":[{"longitude":0.5,"latitude":0.5,"allow_snap":false},{"longitude":200.0,"latitude":0.0}]}'
-# => {"code":0,"message":"success","data":[{"index":0,"result":{"match_type":"exact",...}},{"index":1,"error":{"code":1001,"message":"..."}}]}
+# => {"code":0,"message":"success","data":[{"index":0,"result":{...}},{"index":1,"error":{"code":1001,"message":"..."}}]}
+```
 
-# 4. 用点查询返回的 stable_id 精确取回边界（或加 ?format=compact 仅取轻量元数据）
+#### 5) `GET /api/v1/boundary` —— 行政边界检索与流式导出
+
+- **输入参数（Query String，共 14 个支持参数；传未知参数返回 `1001`）**：
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `stable_id` | `string` | 精确行政区划唯一标识（$O(1)$ 命中） |
+| `adm0` | `string` | 国家/地区 `adm0.code`（如 `CN`、`FR`、`US`） |
+| `code_scheme` | `string` | 代码体系标识（如 `gb2260`、`wof`、`synthetic`） |
+| `code` | `string` | 行政编码 |
+| `name` | `string` | 中/英/本地名或常见后缀简称（大小写无关） |
+| `adm1` / `adm2` / `adm3` / `adm4` | `string` | 上级/本级名称或代码消歧条件 |
+| `bbox` | `string` | 视口包围盒 `min_lon,min_lat,max_lon,max_lat`（逗号分隔 4 个有限值，`min_lon <= max_lon`） |
+| `zoom` | `number` | 地图缩放级别，自动映射 LOD（`<4`→`L0`、`4..8`→`L1`、`8..12`→`L2`、`>=12`→`L3`） |
+| `lod` | `integer` | 显式指定 LOD 档位 `0..=3`（优先于 `zoom`） |
+| `max_level` | `integer` | 最大行政深度限制：`0..=4` |
+| `format` | `string` | 输出格式：`"geojson"`（默认）或 `"compact"` |
+
+- **响应头**：包含 `Content-Type`（`application/geo+json` 或 `application/json`）、`Content-Disposition` 与 `X-TerraBound-Feature-Count: <N>`。
+- **返回参数**：
+  - `format=geojson`（默认）：流式返回 RFC 7946 `FeatureCollection`：`{"type": "FeatureCollection", "numberReturned": <N>, "features": [...]}`；每个 `Feature` 含 `id` (`stable_id`)、`bbox` (`[f64; 4]`)、`geometry` 与 16 个 `properties` 字段（`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`, `adm2`, `adm3`, `adm4`, `centroid`）。
+  - `format=compact`：返回 `{"code": 0, "message": "success", "data": {"count": <N>, "items": [{"stable_id", "code", "code_scheme", "level", "name": {"zh", "en", "local"?}, "bbox": [f64; 4]}, ...]}}`（零几何解码，适合仅获取列表与范围）。
+
+```bash
+# 精确边界回查
 curl -s -D - "http://127.0.0.1:8080/api/v1/boundary?stable_id=sample_district"
-# 响应头含: Content-Type: application/geo+json, X-TerraBound-Feature-Count: 1
-# 响应体: {"type":"FeatureCollection","numberReturned":1,"features":[{"type":"Feature","id":"sample_district",...}]}
 
-# 5. 地图视口包围盒相交筛选 + 缩放级别路由
+# 视口包围盒筛选 + 轻量 compact 元数据
 curl -s "http://127.0.0.1:8080/api/v1/boundary?bbox=-0.5,-0.5,1.5,1.5&zoom=10&format=compact"
+# => {"code":0,"message":"success","data":{"count":1,"items":[{"stable_id":"sample_district","code":"XX-01-01","code_scheme":"synthetic","level":3,"name":{"zh":"样本区","en":"Sample District","local":"Sample District"},"bbox":[0.0,0.0,1.0,1.0]}]}}
 ```
 
 ### 3.3 响应格式、流消费注意事项与错误码

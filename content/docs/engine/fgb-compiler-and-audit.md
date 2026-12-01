@@ -151,5 +151,5 @@ Combines verified cross-compiled targets (`build.json` + `architecture.json`), a
 | `pack --lod-dir <DIR>` | One of `--data` / `--lod-dir` | LOD directory containing `boundaries.fgb` (matching `dataset-binding.json`) and `boundaries_l0.fgb`..`boundaries_l2.fgb` |
 | `pack --i18n <DIR>` | Yes | Language pack directory produced by `prepare_release_languages.py` |
 | `pack --provenance <PATH>` | Yes | Upstream `provenance.json` |
-| `pack --output-root <DIR>` | Yes | Output parent directory (`<output-root>/<target>/release.json`) |
-| `archive <DIRECTORY> <OUTPUT>` | Yes | Compress `<DIRECTORY>` into a deterministic `.zip` or `.tar.gz` archive |
+| `pack --output-root <DIR>` | Yes | Output parent directory (`<output-root>/<target>/release.json`; strips non-runtime repo files such as `docs/`, `CHANGELOG.md`, `Cargo.lock`, and `examples/`) |
+| `archive <DIRECTORY> <OUTPUT>` | Yes | Compress `<DIRECTORY>` into a deterministic `.zip` or `.tar.gz` archive using clean `<os>-<arch>` prefix names (e.g., `terrabound-1.0.0-linux-amd64`, without `unknown`) |

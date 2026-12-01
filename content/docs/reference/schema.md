@@ -4,7 +4,7 @@ description: "Authoritative Schema 1 GeoJSON specification, FlatGeobuf encoding,
 weight: 10
 ---
 
-This document specifies TerraBound 0.1.0's data format (Schema 1), spatial resolution and business decision contracts, HTTP API, C ABI (ABI 1), and production operations guidelines.
+This document specifies TerraBound 1.0.0's data format (Schema 1), spatial resolution and business decision contracts, complete HTTP API input/output schemas, C ABI (ABI 1), and production operations guidelines.
 
 ---
 
@@ -20,7 +20,7 @@ Each administrative division corresponds to a `Feature` inside a GeoJSON `Featur
 | `stable_id` | `string` | Globally unique entity identifier, non-empty, max 512 UTF-8 bytes |
 | `source_id` | `string` | Upstream source identifier, non-empty, max 512 UTF-8 bytes |
 | `adm0` | `AdminUnit` | Required; `code` must be 2-letter uppercase ISO 3166-1 alpha-2 |
-| `adm1` / `adm2` / `adm3` / `adm4` | `AdminUnit \| null` | Standardized 5-tier schema (`adm1`=Province/State, `adm2`=Prefecture/Macrocounty, `adm3`=District/County, `adm4`=Township/Subdistrict; standard WOF builds populate `adm0`–`adm3`, while custom `adm4` can be imported via `layers.township`—see `TerraBound-Data/etl/README.md` §3) |
+| `adm1` / `adm2` / `adm3` / `adm4` | `AdminUnit \| null` | Standardized 5-tier schema (`adm1`=Province/State, `adm2`=Prefecture/Macrocounty, `adm3`=District/County, `adm4`=Township/Subdistrict; standard WOF builds populate `adm0`–`adm3`, while custom `adm4` can be imported via `layers.township`—see [ETL & Boundary Stitching](../../data-pipelines/etl-boundaries/)) |
 | `code` / `level` | `string / u8` | Optional derived fields; if present, must match the deepest populated unit (`0..=4`) |
 
 `AdminUnit` structure:
@@ -94,34 +94,170 @@ Requested `lang` is normalized to lowercase hyphenated form (e.g., `zh_HK` → `
 - **Shared Single File & Memory Instance (`boundaries.fgb`)**: `boundaries.fgb` is an unsimplified (`0.0°`) full-hierarchy `.fgb` identical to a standalone `--output <file.fgb>` build. You do **not** need a separate master `.fgb` copy on disk: `MultiLodEngine` shares a single `Arc<TerraBoundEngine>` (and single `mmap` / LRU cache) between `primary` and `levels[L3]`, and CLI, C/Python SDKs, and release scripts can point directly to `boundaries.fgb`.
 - **Dictionary Loading**: `--lod-dir` works alongside `--i18n <DIR>`, verifying `manifest.json` SHA-256 digests at startup and loading dictionaries onto the primary engine (failing startup immediately if invalid).
 
-### 3.2 Runnable HTTP Examples (Against `target/sample.fgb`)
+### 3.2 Endpoint Input Parameters & Response Schemas
+
+All JSON endpoints share the envelope `{"code": <i32>, "message": "<string>", "data": <object?>}` (`code = 0, message = "success"` on success).
+
+#### 1) `GET /health` — Liveness Check
+
+- **Input**: None
+- **Output (`data`)**:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | `string` | Always `"ok"` |
+| `mode` | `string` | Engine mode: `"in_memory"` or `"mmap"` |
+| `primary_source` | `string` | Primary source: `"explicit"`, `"l3"`, or degraded `"l2"` / `"l1"` / `"l0"` |
+| `feature_count` | `integer` | Total polygons loaded in the primary engine |
+| `uptime_seconds` | `integer` | Process uptime in seconds |
+| `version` | `string` | Server package version (e.g., `"1.0.0"`) |
+
+```json
+{"code":0,"message":"success","data":{"status":"ok","mode":"mmap","primary_source":"l3","feature_count":47172,"uptime_seconds":128,"version":"1.0.0"}}
+```
+
+#### 2) `GET /api/v1/info` — Dataset & Cache Diagnostics
+
+- **Input**: None
+- **Output (`data`)**:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `version` | `string` | Server version |
+| `mode` | `string` | `"in_memory"` or `"mmap"` |
+| `primary_source` | `string` | Primary dataset source tag |
+| `feature_count` | `integer` | Polygon count in primary engine |
+| `bounds` | `number[4] \| null` | Dataset bounding box `[min_lon, min_lat, max_lon, max_lat]` |
+| `loaded_languages` | `string[]` | Loaded i18n locale codes (e.g., `["en","ja","zh"]`) |
+| `loaded_lods` | `string[]` | Loaded LOD tiers (e.g., `["l0","l1","l2","l3"]`) |
+| `mmap_stats` | `object \| null` | `null` in `in_memory` mode; in `mmap` mode: `{"features", "geometry_decodes", "cache_entries", "cache_weight_bytes", "cache_budget_bytes"}` |
+| `uptime_seconds` | `integer` | Process uptime in seconds |
+
+#### 3) `POST /api/v1/resolve` — Single-Coordinate Reverse Geocoding
+
+- **Headers**: `Content-Type: application/json` (max body size `256 KiB`)
+- **Input Parameters (JSON Body)**:
+
+| Field | Type | Required / Default | Description |
+| --- | --- | --- | --- |
+| `longitude` | `number` | **Required** | Finite longitude `[-180.0, 180.0]` |
+| `latitude` | `number` | **Required** | Finite latitude `[-90.0, 90.0]` |
+| `coord_type` | `string` | Optional, default `"wgs84"` | Input CRS: `"wgs84"`, `"gcj02"`, or `"bd09"` |
+| `allow_snap` | `bool` | Optional, default `true` | Enable coastline/island snapping; set `false` for strict containment |
+| `snap_threshold_meters` | `number` | Optional, default `50000.0` | Maximum snap radius in meters, range `(0, 100000]` |
+| `lang` | `string \| null` | Optional, default `null` | Target language code (e.g., `"zh"`, `"zh-hk"`, `"en"`, `"ja"`, `"fr"`) |
+
+- **Output (`data`: `ResolveResult`)**:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `stable_id` | `string \| null` | Deepest matched entity identity (`null` on `disputed_area` / `no_match`) |
+| `match_type` | `string` | `"exact"` \| `"nearest_snap"` \| `"disputed_area"` \| `"no_match"` |
+| `resolved_level` | `integer \| null` | Matched depth `0` (`adm0`) .. `4` (`adm4`), or `null` when unmatched |
+| `formatted_address` | `string` | Full hierarchy address localized for requested `lang` |
+| `formatted_address_en` | `string` | Standardized English hierarchy string |
+| `adm0` | `AdminUnit` | Country/territory unit (always present; `adm0.code == "ZZ"` when unmatched) |
+| `adm1` .. `adm4` | `AdminUnit` | Level 1–4 units (omitted when absent) |
+| `hierarchy_codes` | `string[]` | Ordered `code` list from `adm0` to deepest matched level (`[]` when unmatched) |
+| `display_names` | `object` | Localized names map: `{"adm0": {"name": "...", "language": "..."}, ...}` |
+| `snap_distance_meters` | `number` | Geodesic snap/reference distance in meters (only on `nearest_snap` / `disputed_area`) |
+| `latency_us` | `integer` | Execution latency in microseconds |
 
 ```bash
-# 1. Exact point match
 curl -s -X POST http://127.0.0.1:8080/api/v1/resolve \
   -H "Content-Type: application/json" \
-  -d '{"longitude":0.5,"latitude":0.5,"allow_snap":false}'
-# => {"code":0,"message":"success","data":{"stable_id":"sample_district","match_type":"exact","resolved_level":3,...}}
+  -d '{"longitude":0.5,"latitude":0.5,"allow_snap":false,"lang":"en"}'
+```
 
-# 2. Unmatched coordinate (note resolved_level=null and placeholder adm0.code="ZZ")
-curl -s -X POST http://127.0.0.1:8080/api/v1/resolve \
-  -H "Content-Type: application/json" \
-  -d '{"longitude":10.0,"latitude":10.0,"allow_snap":false}'
-# => {"code":0,"message":"success","data":{"stable_id":null,"match_type":"no_match","resolved_level":null,"adm0":{"code":"ZZ",...},...}}
+Complete JSON response example:
 
-# 3. Mixed batch with an invalid coordinate (per-item error inline at index 1, HTTP 200)
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "stable_id": "sample_district",
+    "display_names": {
+      "adm0": { "name": "Synthetic", "language": "en" },
+      "adm1": { "name": "Sample Province", "language": "en" },
+      "adm3": { "name": "Sample District", "language": "en" }
+    },
+    "match_type": "exact",
+    "resolved_level": 3,
+    "formatted_address": "Sample District, Sample Province, Synthetic",
+    "formatted_address_en": "Sample District, Sample Province, Synthetic",
+    "adm0": {
+      "stable_id": "sample_country",
+      "code_scheme": "synthetic",
+      "code": "XX",
+      "name": { "zh": "合成国家", "en": "Synthetic", "local": "Synthetic" }
+    },
+    "adm1": {
+      "stable_id": "sample_province",
+      "code_scheme": "synthetic",
+      "code": "XX-01",
+      "name": { "zh": "样本省", "en": "Sample Province", "local": "Sample Province" }
+    },
+    "adm3": {
+      "stable_id": "sample_district",
+      "code_scheme": "synthetic",
+      "code": "XX-01-01",
+      "name": { "zh": "样本区", "en": "Sample District", "local": "Sample District" }
+    },
+    "hierarchy_codes": ["XX", "XX-01", "XX-01-01"],
+    "latency_us": 18
+  }
+}
+```
+
+#### 4) `POST /api/v1/batch_resolve` — Batch Coordinate Resolution
+
+- **Input Parameters (JSON Body)**: `{"points": [ResolveRequest, ...]}` with `1 <= points.length <= 1000` (response budget `4 MiB`).
+- **Output (`data`: `BatchItem[]`)**:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `index` | `integer` | Zero-based index into request `points` array |
+| `result` | `ResolveResult` | Present when item succeeds |
+| `error` | `{"code": i32, "message": string}` | Present when item fails validation (batch returns HTTP `200`) |
+
+```bash
 curl -s -X POST http://127.0.0.1:8080/api/v1/batch_resolve \
   -H "Content-Type: application/json" \
   -d '{"points":[{"longitude":0.5,"latitude":0.5,"allow_snap":false},{"longitude":200.0,"latitude":0.0}]}'
-# => {"code":0,"message":"success","data":[{"index":0,"result":{"match_type":"exact",...}},{"index":1,"error":{"code":1001,"message":"..."}}]}
+# => {"code":0,"message":"success","data":[{"index":0,"result":{...}},{"index":1,"error":{"code":1001,"message":"..."}}]}
+```
 
-# 4. Exact boundary round-trip via stable_id (add ?format=compact for metadata-only JSON)
+#### 5) `GET /api/v1/boundary` — Boundary Lookup & Streaming Export
+
+- **Input Parameters (Query String; 14 supported keys, unknown keys fail with `1001`)**:
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `stable_id` | `string` | Exact entity identifier ($O(1)$ match) |
+| `adm0` | `string` | Country/territory `adm0.code` (e.g., `CN`, `FR`, `US`) |
+| `code_scheme` | `string` | Code scheme identifier (e.g., `gb2260`, `wof`, `synthetic`) |
+| `code` | `string` | Administrative code |
+| `name` | `string` | Full or suffix-trimmed name (`zh`/`en`/`local`, case-insensitive) |
+| `adm1` / `adm2` / `adm3` / `adm4` | `string` | Hierarchy name/code disambiguation filters |
+| `bbox` | `string` | Comma-separated `min_lon,min_lat,max_lon,max_lat` (`min_lon <= max_lon`) |
+| `zoom` | `number` | Map zoom level for automatic LOD routing (`<4`→`L0`, `4..8`→`L1`, `8..12`→`L2`, `>=12`→`L3`) |
+| `lod` | `integer` | Explicit LOD tier `0..=3` (overrides `zoom`) |
+| `max_level` | `integer` | Maximum administrative depth filter `0..=4` |
+| `format` | `string` | `"geojson"` (default) or `"compact"` |
+
+- **Response Headers**: `Content-Type` (`application/geo+json` or `application/json`), `Content-Disposition`, `X-TerraBound-Feature-Count: <N>`.
+- **Output Body**:
+  - `format=geojson` (default): Streaming RFC 7946 `FeatureCollection`: `{"type": "FeatureCollection", "numberReturned": <N>, "features": [...]}`; each `Feature` contains `id` (`stable_id`), `bbox` (`[f64; 4]`), `geometry`, and all 16 `properties` fields (`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`, `adm2`, `adm3`, `adm4`, `centroid`).
+  - `format=compact`: `{"code": 0, "message": "success", "data": {"count": <N>, "items": [{"stable_id", "code", "code_scheme", "level", "name": {"zh", "en", "local"?}, "bbox": [f64; 4]}, ...]}}` (zero geometry decoding).
+
+```bash
+# Exact boundary round-trip
 curl -s -D - "http://127.0.0.1:8080/api/v1/boundary?stable_id=sample_district"
-# Response headers include: Content-Type: application/geo+json, X-TerraBound-Feature-Count: 1
-# Body: {"type":"FeatureCollection","numberReturned":1,"features":[{"type":"Feature","id":"sample_district",...}]}
 
-# 5. Viewport bbox intersection filter + zoom-to-LOD routing
+# Viewport bbox intersection + compact metadata response
 curl -s "http://127.0.0.1:8080/api/v1/boundary?bbox=-0.5,-0.5,1.5,1.5&zoom=10&format=compact"
+# => {"code":0,"message":"success","data":{"count":1,"items":[{"stable_id":"sample_district","code":"XX-01-01","code_scheme":"synthetic","level":3,"name":{"zh":"样本区","en":"Sample District","local":"Sample District"},"bbox":[0.0,0.0,1.0,1.0]}]}}
 ```
 
 ### 3.3 Response Envelope, Streaming Consumption & Error Codes
