@@ -14,19 +14,19 @@ This manual is intended for developers integrating the TerraBound offline engine
 
 [GitHub Releases](https://github.com/TerraGroups/TerraBound/releases) publishes six ready-to-use multi-architecture archives along with a combined `SHA256SUMS` manifest. Archive names use clean `<os>-<arch>` slugs (omitting redundant Rust target segments such as `unknown`, `pc`, `msvc`, and `apple-darwin`):
 
-| Release Archive (`v1.0.0`) | Platform & CPU Architecture | Archive Contents |
+| Release Archive (`v1.1.0`) | Platform & CPU Architecture | Archive Contents |
 | --- | --- | --- |
-| `terrabound-v1.0.0-linux-amd64.tar.gz` | Linux x86-64 (`amd64`) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.so` & `.a`, `python/`, `LICENSE` |
-| `terrabound-v1.0.0-linux-arm64.tar.gz` | Linux ARM64 (`arm64` / AArch64) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.so` & `.a`, `python/`, `LICENSE` |
-| `terrabound-v1.0.0-windows-amd64.zip` | Windows x64 (`amd64`) | `bin/` (`.exe` + `terrabound_ffi.dll`), `include/terrabound.h`, `lib/` (`.dll.lib` / `.lib`), `python/`, `LICENSE` |
-| `terrabound-v1.0.0-windows-arm64.zip` | Windows ARM64 (`arm64`) | `bin/` (`.exe` + `terrabound_ffi.dll`), `include/terrabound.h`, `lib/` (`.dll.lib` / `.lib`), `python/`, `LICENSE` |
-| `terrabound-v1.0.0-macos-amd64.tar.gz` | Intel macOS (`amd64`) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.dylib` & `.a`, `python/`, `LICENSE` |
-| `terrabound-v1.0.0-macos-arm64.tar.gz` | Apple Silicon macOS (`arm64`) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.dylib` & `.a`, `python/`, `LICENSE` |
+| `terrabound-v1.1.0-linux-amd64.tar.gz` | Linux x86-64 (`amd64`) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.so` & `.a`, `python/`, `LICENSE` |
+| `terrabound-v1.1.0-linux-arm64.tar.gz` | Linux ARM64 (`arm64` / AArch64) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.so` & `.a`, `python/`, `LICENSE` |
+| `terrabound-v1.1.0-windows-amd64.zip` | Windows x64 (`amd64`) | `bin/` (`.exe` + `terrabound_ffi.dll`), `include/terrabound.h`, `lib/` (`.dll.lib` / `.lib`), `python/`, `LICENSE` |
+| `terrabound-v1.1.0-windows-arm64.zip` | Windows ARM64 (`arm64`) | `bin/` (`.exe` + `terrabound_ffi.dll`), `include/terrabound.h`, `lib/` (`.dll.lib` / `.lib`), `python/`, `LICENSE` |
+| `terrabound-v1.1.0-macos-amd64.tar.gz` | Intel macOS (`amd64`) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.dylib` & `.a`, `python/`, `LICENSE` |
+| `terrabound-v1.1.0-macos-arm64.tar.gz` | Apple Silicon macOS (`arm64`) | `bin/`, `include/terrabound.h`, `lib/libterrabound_ffi.dylib` & `.a`, `python/`, `LICENSE` |
 
 Clean archive directory layout (repository `docs/`, `CHANGELOG.md`, `examples/`, and sample fixtures are excluded):
 
 ```text
-terrabound-v1.0.0-linux-amd64/
+terrabound-v1.1.0-linux-amd64/
 ├── LICENSE
 ├── bin/
 │   ├── terrabound-FGBbuilder
@@ -86,8 +86,22 @@ Header: [`crates/terrabound-ffi/include/terrabound.h`](https://github.com/TerraG
 | `tb_engine_t *tb_engine_open_mmap(const char *path)` | `path`: UTF-8 path to validated `.fgb` | On-demand `mmap` handle (built-in names only); `NULL` on failure |
 | `tb_engine_t *tb_engine_open_in_memory_release(const char *manifest_path)` | `manifest_path`: UTF-8 path to `release.json` | Eager in-memory handle with verified bundled dictionaries; `NULL` on failure |
 | `tb_engine_t *tb_engine_open_in_memory(const char *path)` | `path`: UTF-8 path to `.geojson` or `.fgb` | Eager R\*-Tree in-memory handle; `NULL` on failure |
+| `int32_t tb_engine_attach_extension(tb_engine_t *engine, const char *path)` | `engine`: handle; `path`: UTF-8 path to extension `.fgb` shard (optional `.tbidx` sidecar auto-detected) | Attach read-only ADM4–ADM5 extension before concurrent queries; `0` = ok, `-1` = invalid ptr, `-2` = error ([ADM4–ADM5 Extensions](../../engine/extensions-adm4-adm5/)) |
+| `int32_t tb_engine_attach_extension_dir(tb_engine_t *engine, const char *dir)` | `engine`: handle; `dir`: UTF-8 path to shard directory (respects `extensions.json` if present) | Discover and attach all extension `.fgb` shards before concurrent queries; `0` / `-1` / `-2` |
+| `int32_t tb_engine_load_i18n_dir(tb_engine_t *engine, const char *dir)` | `engine`: handle; `dir`: UTF-8 path to i18n directory (`manifest.json` + `<lang>.json`) | Verify SHA-256 digests and merge dictionary packs transactionally before concurrent queries; `0` / `-1` / `-2` |
 | `int32_t tb_engine_set_cache_budget_bytes(const tb_engine_t *engine, size_t bytes)` | `engine`: handle; `bytes`: LRU cache limit (`0` clears & disables) | `0` = updated; `1` = in-memory engine (no-op); `-1` = `engine` is `NULL` |
+| `int32_t tb_convert_coord(double lon, double lat, const char *from_coord, const char *to_coord, double *out_lon, double *out_lat)` | `from_coord`/`to_coord`: `"wgs84"`, `"cgcs2000"`, `"gcj02"`, or `"bd09"` | `0` = ok; `-1` = invalid pointer contract; `-2` = invalid coordinate or type |
 | `void tb_engine_close(tb_engine_t *engine)` | `engine`: handle (`NULL` allowed) | Call once after all queries finish |
+
+```c
+// Mount ADM4–ADM5 extension directory, override shard, and extra i18n pack before querying
+tb_engine_t *engine = tb_engine_open_mmap("data/boundaries.fgb");
+if (engine) {
+    tb_engine_attach_extension_dir(engine, "data/extensions");
+    tb_engine_attach_extension(engine, "data/hotfix/440305_adm5.fgb");
+    tb_engine_load_i18n_dir(engine, "data/i18n_44_zh");
+}
+```
 
 > **Note**: While an engine handle is open, underlying `.fgb` and release bundle files must remain read-only and immutable. To update data, write to a new directory and switch handles rather than overwriting open `.fgb` files in place.
 
@@ -144,11 +158,11 @@ int32_t tb_resolve_json(
 | --- | --- | --- |
 | `stable_id` | `string \| null` | Deepest matched entity identifier (`null` on `disputed_area` / `no_match`) |
 | `match_type` | `string` | `"exact"`, `"nearest_snap"`, `"disputed_area"`, or `"no_match"` |
-| `resolved_level` | `integer \| null` | Matched depth `0` (`adm0`) .. `4` (`adm4`), or `null` when unmatched |
+| `resolved_level` | `integer \| null` | Matched depth `0` (`adm0`) .. `5` (`adm5`), or `null` when unmatched |
 | `formatted_address` | `string` | Formatted address localized to requested `lang` |
 | `formatted_address_en` | `string` | Standardized English hierarchy string (finest-to-coarsest) |
 | `adm0` | `AdminUnit` | Country / territory unit (always present; `adm0.code == "ZZ"` on `no_match` / `disputed_area`) |
-| `adm1` .. `adm4` | `AdminUnit` | First- through fourth-order units (omitted from JSON when `None`) |
+| `adm1` .. `adm5` | `AdminUnit` | First- through fifth-order units (omitted from JSON when `None`) |
 | `hierarchy_codes` | `string[]` | Ordered `code` chain from `adm0` to deepest matched unit (`[]` when unmatched) |
 | `display_names` | `object` | Localized names map: `{"adm0": {"name": "...", "language": "..."}, ...}` |
 | `snap_distance_meters` | `number` | Geodesic distance in meters (present only on `nearest_snap` / `disputed_area`) |
@@ -216,9 +230,9 @@ void tb_json_free(tb_json_t *result);
 | `code_scheme` | `string` | Code scheme identifier (e.g., `"gb2260"`, `"wof"`, `"synthetic"`) |
 | `code` | `string` | Administrative code (e.g., `"440305"`) |
 | `name` | `string` | Exact or suffix-normalized name (`zh`, `en`, or `local`, case-insensitive) |
-| `adm1` / `adm2` / `adm3` / `adm4` | `string` | Hierarchy name/code filters for disambiguation |
+| `adm1` / `adm2` / `adm3` / `adm4` / `adm5` | `string` | Hierarchy name/code filters for disambiguation |
 | `bbox` | `number[4]` | Viewport bounding box `[min_lon, min_lat, max_lon, max_lat]` (`min_lon <= max_lon`) |
-| `max_level` | `integer` | Maximum administrative depth filter (`0`..=`4`) |
+| `max_level` | `integer` | Maximum administrative depth filter (`0`..=`5`) |
 
 ### 4.2 Return Status Codes & Output Schema
 
@@ -226,13 +240,13 @@ void tb_json_free(tb_json_t *result);
 | --- | --- |
 | `0` | Complete success (`*result` holds owned UTF-8 GeoJSON; free via `tb_json_free`) |
 | `-1` | Invalid pointer contract (`engine == NULL`, `result == NULL`, or `*result != NULL`) |
-| `-2` | Invalid JSON, unknown field, blank filter, out-of-range `bbox`, or `max_level > 4` |
+| `-2` | Invalid JSON, unknown field, blank filter, out-of-range `bbox`, or `max_level > 5` |
 | `-3` | Serialization failure |
 | `-4` | Output buffer allocation or size limit failure |
 
 Output JSON is a standard RFC 7946 GeoJSON `FeatureCollection`:
 - Top level: `{"type": "FeatureCollection", "numberReturned": <usize>, "features": [...]}`
-- Each `Feature` contains: `type` (`"Feature"`), `id` (`stable_id`), `bbox` (`[f64; 4]`), `geometry` (`{"type": "MultiPolygon", "coordinates": ...}`), and `properties` (`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`..`adm4`, `centroid` `[lon, lat]`).
+- Each `Feature` contains: `type` (`"Feature"`), `id` (`stable_id`), `bbox` (`[f64; 4]`), `geometry` (`{"type": "MultiPolygon", "coordinates": ...}`), and `properties` (`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`..`adm4`, optional `adm5`, `centroid` `[lon, lat]`).
 
 ```c
 tb_json_t *res = NULL;
@@ -286,18 +300,40 @@ python -m pip install -e bindings/python
 
 ### 5.3 Python API Parameters & Return Values
 
-#### `TerraBoundEngine(path, *, mode="in_memory", release=False, cache_mb=None, library_path=None)`
+#### `TerraBoundEngine(path, *, mode="in_memory", release=False, cache_mb=None, library_path=None, extensions=None, extension_dir=None, i18n_dirs=None)`
 
 | Parameter | Type & Default | Description |
 | --- | --- | --- |
 | `path` | `str \| Path` (required) | Dataset path (`.fgb` / `.geojson`), or path to `release.json` when `release=True` |
 | `mode` | `str = "in_memory"` | Execution mode: `"in_memory"` or `"mmap"` (invalid values raise `ValueError`) |
 | `release` | `bool = False` | Set `True` to open an immutable `release.json` bundle with SHA-256 verification and i18n packs |
-| `cache_mb` | `int \| None = None` | Sets `mmap` LRU geometry cache budget in MiB (ignored in `in_memory` mode) |
+| `cache_mb` | `int \| None = None` | Sets shared `mmap` / extension LRU geometry cache budget in MiB |
 | `library_path` | `str \| Path \| None = None` | Optional explicit path to the native `terrabound_ffi` shared library |
+| `extensions` | `Sequence[str \| Path] \| None = None` | Optional list of ADM4–ADM5 extension `.fgb` shards to attach in order (Last-Wins) |
+| `extension_dir` | `str \| Path \| None = None` | Optional directory of extension `.fgb` shards (attaches before `extensions`; respects `extensions.json`) |
+| `i18n_dirs` | `Sequence[str \| Path] \| None = None` | Optional list of i18n pack directories to verify and merge transactionally in order |
 
 - Properties: `tb.library_path -> Path`, `tb.version -> str`.
-- Lifecycle: Use `with TerraBoundEngine(...) as tb:` or call `tb.close()`.
+- Runtime Attachment Methods (call before concurrent queries):
+  - `tb.attach_extension(path: str | Path) -> None`
+  - `tb.attach_extension_dir(extension_dir: str | Path) -> None`
+  - `tb.load_i18n_dir(i18n_dir: str | Path) -> None`
+- Lifecycle: Use `with TerraBoundEngine(...) as tb:` or call `tb.close()`. See [Runtime ADM4–ADM5 Extensions](../../engine/extensions-adm4-adm5/).
+
+Example mounting an extension directory, an override shard, and an extra regional i18n pack:
+
+```python
+with TerraBoundEngine(
+    "data/boundaries.fgb",
+    mode="mmap",
+    cache_mb=128,
+    extension_dir="data/extensions",
+    extensions=["data/hotfix/440305_adm5.fgb"],
+    i18n_dirs=["data/i18n_44_zh"],
+) as tb:
+    res = tb.resolve(113.95, 22.54, lang="zh-CN")
+    print(res["adm4"], res.get("adm5"))
+```
 
 #### `tb.resolve(lon, lat, *, coord_type="wgs84", allow_snap=True, snap_threshold_meters=50000.0, lang=None) -> dict`
 
@@ -311,13 +347,21 @@ python -m pip install -e bindings/python
 
 - **Returns**: Python `dict` matching the exact [`ResolveResult` JSON Schema](#33-output-json-schema-resolveresult). Raises `TerraBoundError` on non-zero C ABI status.
 
-#### `tb.boundary(query=None) -> dict`
+#### `tb.boundary(query=None, *, coord_type=None, output_coord_type=None) -> dict`
+
+Queries GeoJSON `FeatureCollection` geometry slices using optional `stable_id`, `code`, `name`, `adm0..adm5`, `bbox`, `zoom`, `lod`, and `max_level` filters in `query`, plus optional `coord_type` (for `bbox` input coordinates) and `output_coord_type` (output geometry coordinate system).
 
 | Parameter | Type & Default | Description |
 | --- | --- | --- |
 | `query` | `dict \| None = None` | Filter dictionary using any key from [`BoundaryQuery` Filters](#41-input-parameters--query-json-filters); `None` or `{}` exports all features |
+| `coord_type` | `str \| None = None` | Optional input CRS for `bbox` filter (`"wgs84"`, `"gcj02"`, or `"bd09"`) |
+| `output_coord_type` | `str \| None = None` | Optional output geometry CRS (`"wgs84"`, `"cgcs2000"`, `"gcj02"`, or `"bd09"`) |
 
 - **Returns**: GeoJSON `FeatureCollection` dictionary (`{"type": "FeatureCollection", "numberReturned": int, "features": [...]}`).
+
+#### `tb.convert_coord(lon, lat, from_coord, to_coord) -> tuple[float, float]`
+
+Converts `(lon, lat)` between `"wgs84"`, `"cgcs2000"`, `"gcj02"`, and `"bd09"`, returning `(out_lon, out_lat)` or raising `TerraBoundError` on invalid inputs.
 
 #### Cache Control Methods
 

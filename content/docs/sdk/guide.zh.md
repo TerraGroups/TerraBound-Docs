@@ -14,19 +14,19 @@ weight: 20
 
 [GitHub Releases](https://github.com/TerraGroups/TerraBound/releases) 提供六个开箱即用的平台归档包及统一 `SHA256SUMS` 校验文件。包名统一使用 `<os>-<arch>` 标识（已去除构建三元组中的 `unknown` / `pc` / `msvc` / `apple-darwin` 冗余段）：
 
-| 发布归档文件（`v1.0.0`） | 适用平台与 CPU 架构 | 解压后目录结构与核心产物 |
+| 发布归档文件（`v1.1.0`） | 适用平台与 CPU 架构 | 解压后目录结构与核心产物 |
 | --- | --- | --- |
-| `terrabound-v1.0.0-linux-amd64.tar.gz` | Linux x86-64（`amd64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.so` & `.a`、`python/`、`LICENSE` |
-| `terrabound-v1.0.0-linux-arm64.tar.gz` | Linux ARM64（`arm64` / AArch64） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.so` & `.a`、`python/`、`LICENSE` |
-| `terrabound-v1.0.0-windows-amd64.zip` | Windows x64（`amd64`） | `bin/`（含 `.exe` 与 `terrabound_ffi.dll`）、`include/terrabound.h`、`lib/`（`.dll.lib` / `.lib`）、`python/`、`LICENSE` |
-| `terrabound-v1.0.0-windows-arm64.zip` | Windows ARM64（`arm64`） | `bin/`（含 `.exe` 与 `terrabound_ffi.dll`）、`include/terrabound.h`、`lib/`（`.dll.lib` / `.lib`）、`python/`、`LICENSE` |
-| `terrabound-v1.0.0-macos-amd64.tar.gz` | Intel macOS（`amd64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.dylib` & `.a`、`python/`、`LICENSE` |
-| `terrabound-v1.0.0-macos-arm64.tar.gz` | Apple Silicon macOS（`arm64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.dylib` & `.a`、`python/`、`LICENSE` |
+| `terrabound-v1.1.0-linux-amd64.tar.gz` | Linux x86-64（`amd64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.so` & `.a`、`python/`、`LICENSE` |
+| `terrabound-v1.1.0-linux-arm64.tar.gz` | Linux ARM64（`arm64` / AArch64） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.so` & `.a`、`python/`、`LICENSE` |
+| `terrabound-v1.1.0-windows-amd64.zip` | Windows x64（`amd64`） | `bin/`（含 `.exe` 与 `terrabound_ffi.dll`）、`include/terrabound.h`、`lib/`（`.dll.lib` / `.lib`）、`python/`、`LICENSE` |
+| `terrabound-v1.1.0-windows-arm64.zip` | Windows ARM64（`arm64`） | `bin/`（含 `.exe` 与 `terrabound_ffi.dll`）、`include/terrabound.h`、`lib/`（`.dll.lib` / `.lib`）、`python/`、`LICENSE` |
+| `terrabound-v1.1.0-macos-amd64.tar.gz` | Intel macOS（`amd64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.dylib` & `.a`、`python/`、`LICENSE` |
+| `terrabound-v1.1.0-macos-arm64.tar.gz` | Apple Silicon macOS（`arm64`） | `bin/`、`include/terrabound.h`、`lib/libterrabound_ffi.dylib` & `.a`、`python/`、`LICENSE` |
 
 解压后的纯净发布包目录结构示例（不包含 `docs/`、`CHANGELOG.md`、`examples/` 或样本数据集）：
 
 ```text
-terrabound-v1.0.0-linux-amd64/
+terrabound-v1.1.0-linux-amd64/
 ├── LICENSE
 ├── bin/
 │   ├── terrabound-FGBbuilder
@@ -88,8 +88,22 @@ cargo run --release --locked -p terrabound-FGBbuilder -- \
 | `tb_engine_t *tb_engine_open_mmap(const char *path)` | `path`: 已校验 `.fgb` UTF-8 路径 | 成功返回非空句柄，头/索引校验失败返回 `NULL`（内置名） |
 | `tb_engine_t *tb_engine_open_in_memory_release(const char *manifest_path)` | `manifest_path`: `release.json` UTF-8 路径 | 全内存加载发布包及全部随包多语言词典；失败返回 `NULL` |
 | `tb_engine_t *tb_engine_open_in_memory(const char *path)` | `path`: `.geojson` 或 `.fgb` UTF-8 路径 | 全内存加载并构建 R\*-Tree；失败返回 `NULL` |
+| `int32_t tb_engine_attach_extension(tb_engine_t *engine, const char *path)` | `engine`: 引擎句柄；`path`: 扩展 `.fgb` 分片路径（自动探测旁路 `.tbidx`） | 在并发查询前挂载只读 ADM4–ADM5 分片；`0` 成功、`-1` 空指针、`-2` 校验/加载失败（详见 [运行期 ADM4–ADM5 扩展切片](../../engine/extensions-adm4-adm5/)） |
+| `int32_t tb_engine_attach_extension_dir(tb_engine_t *engine, const char *dir)` | `engine`: 引擎句柄；`dir`: 分片目录路径（若含 `extensions.json` 按其配置加载） | 在并发查询前发现并挂载目录下全部 `.fgb` 分片；`0` / `-1` / `-2` |
+| `int32_t tb_engine_load_i18n_dir(tb_engine_t *engine, const char *dir)` | `engine`: 引擎句柄；`dir`: `i18n` 目录路径（含 `manifest.json` 与 `<lang>.json`） | 在并发查询前校验 SHA-256 并事务式合并多语言词典；`0` / `-1` / `-2` |
 | `int32_t tb_engine_set_cache_budget_bytes(const tb_engine_t *engine, size_t bytes)` | `engine`: 引擎句柄；`bytes`: LRU 几何缓存上限（字节；`0` 清空并禁用） | `0` 成功；`1` 当前为全内存模式（无操作）；`-1` `engine == NULL` |
+| `int32_t tb_convert_coord(double lon, double lat, const char *from_coord, const char *to_coord, double *out_lon, double *out_lat)` | `from_coord`/`to_coord`: `"wgs84"` / `"cgcs2000"` / `"gcj02"` / `"bd09"` | `0` 成功；`-1` 空指针；`-2` 坐标越界或类型无效 |
 | `void tb_engine_close(tb_engine_t *engine)` | `engine`: 引擎句柄（允许传 `NULL`） | 所有查询结束后调用一次释放资源 |
+
+```c
+// 并发查询前挂载扩展目录、指定覆盖分片与附加多语言包
+tb_engine_t *engine = tb_engine_open_mmap("data/boundaries.fgb");
+if (engine) {
+    tb_engine_attach_extension_dir(engine, "data/extensions");
+    tb_engine_attach_extension(engine, "data/hotfix/440305_adm5.fgb");
+    tb_engine_load_i18n_dir(engine, "data/i18n_44_zh");
+}
+```
 
 > **注意**：`mmap` 引擎运行期间，底层 `.fgb` 与发布目录文件必须保持只读不可变。更新数据时请写入新目录并新建句柄切换，切勿原地覆盖已打开文件。
 
@@ -146,11 +160,11 @@ int32_t tb_resolve_json(
 | --- | --- | --- |
 | `stable_id` | `string \| null` | 命中的最深层实体唯一标识（`disputed_area` / `no_match` 时为 `null`） |
 | `match_type` | `string` | `"exact"`（精确命中）、`"nearest_snap"`（边界吸附）、`"disputed_area"`（严格模式跨界微缝隙）、`"no_match"`（未命中） |
-| `resolved_level` | `integer \| null` | 命中深度：`0` (`adm0`) .. `4` (`adm4`)；未命中/争议区为 `null` |
+| `resolved_level` | `integer \| null` | 命中深度：`0` (`adm0`) .. `5` (`adm5`)；未命中/争议区为 `null` |
 | `formatted_address` | `string` | 按目标 `lang` 格式化的完整行政地址 |
 | `formatted_address_en` | `string` | 标准英文完整地址（由小到大逗号分隔） |
 | `adm0` | `AdminUnit` | 国家/地区层级（必存在；未命中或争议区时 `adm0.code == "ZZ"`） |
-| `adm1` .. `adm4` | `AdminUnit` | 省/州、市、区县、街镇层级对象（为 `None` 时字段省略不输出） |
+| `adm1` .. `adm5` | `AdminUnit` | 省/州、市、区县、街镇、村居层级对象（为 `None` 时字段省略不输出） |
 | `hierarchy_codes` | `string[]` | 从 `adm0` 到最深层级的 `code` 数组；`no_match`/`disputed_area` 时为 `[]` |
 | `display_names` | `object` | 各层级译名映射 `{"adm0": {"name": "...", "language": "..."}, ...}` |
 | `snap_distance_meters` | `number` | 到最近边界的测地线距离（仅 `nearest_snap` / `disputed_area` 时存在） |
@@ -218,9 +232,9 @@ void tb_json_free(tb_json_t *result);
 | `code_scheme` | `string` | 代码体系标识（如 `"gb2260"`、`"wof"`、`"synthetic"`） |
 | `code` | `string` | 行政代码（如 `"440305"`） |
 | `name` | `string` | 政区中/英/本地名称或常用后缀简称（大小写无关） |
-| `adm1` / `adm2` / `adm3` / `adm4` | `string` | 各上级/本级名称或代码消歧条件 |
+| `adm1` / `adm2` / `adm3` / `adm4` / `adm5` | `string` | 各上级/本级名称或代码消歧条件 |
 | `bbox` | `number[4]` | 视口包围盒 `[min_lon, min_lat, max_lon, max_lat]`（WGS-84 范围且 `min_lon <= max_lon`） |
-| `max_level` | `integer` | 最大行政深度限制：`0`..=`4` |
+| `max_level` | `integer` | 最大行政深度限制：`0`..=`5` |
 
 ### 4.2 返回状态码与输出结构
 
@@ -228,13 +242,13 @@ void tb_json_free(tb_json_t *result);
 | --- | --- |
 | `0` | 成功：`*result` 指向完整原精度 GeoJSON `FeatureCollection` UTF-8 缓冲；须使用 `tb_json_free` 释放 |
 | `-1` | 指针契约错误（`engine == NULL`、`result == NULL`、`*result` 未先清空为 `NULL` 等） |
-| `-2` | `query` 非法 JSON、包含未知字段、空白过滤条件、越界 `bbox` 或 `max_level > 4` |
+| `-2` | `query` 非法 JSON、包含未知字段、空白过滤条件、越界 `bbox` 或 `max_level > 5` |
 | `-3` | JSON 序列化错误 |
 | `-4` | 完整结果缓冲区分配或长度超出限制 |
 
 输出 JSON 为标准 RFC 7946 `FeatureCollection`：
 - 顶层：`{"type": "FeatureCollection", "numberReturned": <usize>, "features": [...]}`
-- 每个 `Feature` 包含：`type` (`"Feature"`)、`id` (`stable_id`)、`bbox` (`[f64; 4]`)、`geometry` (`{"type": "MultiPolygon", "coordinates": ...}`)、以及 `properties`（`schema_version`、`id`、`stable_id`、`source_id`、`code`、`name`、`name_en`、`level`、`formatted_address`、`formatted_address_en`、`adm0`、`adm1`..`adm4`、`centroid` `[lon, lat]`）。
+- 每个 `Feature` 包含：`type` (`"Feature"`)、`id` (`stable_id`)、`bbox` (`[f64; 4]`)、`geometry` (`{"type": "MultiPolygon", "coordinates": ...}`)、以及 `properties`（`schema_version`、`id`、`stable_id`、`source_id`、`code`、`name`、`name_en`、`level`、`formatted_address`、`formatted_address_en`、`adm0`、`adm1`..`adm4`、可选 `adm5`、`centroid` `[lon, lat]`）。
 
 C 示例调用代码：
 
@@ -290,18 +304,40 @@ python -m pip install -e bindings/python
 
 ### 5.3 Python API 输入参数与返回值详解
 
-#### `TerraBoundEngine(path, *, mode="in_memory", release=False, cache_mb=None, library_path=None)`
+#### `TerraBoundEngine(path, *, mode="in_memory", release=False, cache_mb=None, library_path=None, extensions=None, extension_dir=None, i18n_dirs=None)`
 
 | 参数 | 类型与默认值 | 说明 |
 | --- | --- | --- |
 | `path` | `str \| Path`（必填） | 数据集路径（`.fgb` / `.geojson`），或当 `release=True` 时传 `release.json` 路径 |
 | `mode` | `str = "in_memory"` | 执行模式：`"in_memory"` 或 `"mmap"`（非法值抛 `ValueError`） |
 | `release` | `bool = False` | 设为 `True` 时将 `path` 视为 `release.json`，校验全部文件 SHA-256 并加载随包词典 |
-| `cache_mb` | `int \| None = None` | 仅在 `mode="mmap"` 时生效，设置 LRU 几何缓存上限（MiB；默认 64 MiB） |
+| `cache_mb` | `int \| None = None` | 设置共享 `mmap` / 叠加层 LRU 几何缓存上限（MiB；默认 64 MiB） |
 | `library_path` | `str \| Path \| None = None` | 显式指定原生动态库路径 |
+| `extensions` | `Sequence[str \| Path] \| None = None` | 按顺序追加挂载的 ADM4–ADM5 扩展 `.fgb` 分片列表（后挂载覆盖前者） |
+| `extension_dir` | `str \| Path \| None = None` | 扩展 `.fgb` 分片目录（早于 `extensions` 加载；若存在 `extensions.json` 按其配置加载） |
+| `i18n_dirs` | `Sequence[str \| Path] \| None = None` | 按顺序校验并事务式合并的多语言包目录列表 |
 
 - 只读属性：`tb.library_path -> Path`、`tb.version -> str`（静态库版本字符串）。
-- 资源管理：支持 `with TerraBoundEngine(...) as tb:` 上下文管理，或显式调用 `tb.close()`。
+- 运行期挂载方法（请在并发查询前调用）：
+  - `tb.attach_extension(path: str | Path) -> None`
+  - `tb.attach_extension_dir(extension_dir: str | Path) -> None`
+  - `tb.load_i18n_dir(i18n_dir: str | Path) -> None`
+- 资源管理：支持 `with TerraBoundEngine(...) as tb:` 上下文管理，或显式调用 `tb.close()`。详见 [运行期 ADM4–ADM5 扩展切片](../../engine/extensions-adm4-adm5/)。
+
+挂载扩展目录、显式覆盖分片与区域语言包示例：
+
+```python
+with TerraBoundEngine(
+    "data/boundaries.fgb",
+    mode="mmap",
+    cache_mb=128,
+    extension_dir="data/extensions",
+    extensions=["data/hotfix/440305_adm5.fgb"],
+    i18n_dirs=["data/i18n_44_zh"],
+) as tb:
+    res = tb.resolve(113.95, 22.54, lang="zh-CN")
+    print(res["adm4"], res.get("adm5"))
+```
 
 #### `tb.resolve(lon, lat, *, coord_type="wgs84", allow_snap=True, snap_threshold_meters=50000.0, lang=None) -> dict`
 
@@ -315,13 +351,19 @@ python -m pip install -e bindings/python
 
 - **返回值**：解析为 Python `dict`，键与上文 [`ResolveResult` 返回 JSON 字段表](#33-返回-json-字段结构resolveresult) 完全一致；失败（如越界坐标）抛出 `TerraBoundError`。
 
-#### `tb.boundary(query=None) -> dict`
+#### `tb.boundary(query=None, *, coord_type=None, output_coord_type=None) -> dict`
 
 | 参数 | 类型与默认值 | 说明 |
 | --- | --- | --- |
 | `query` | `dict \| None = None` | 筛选字典，支持键同 [`BoundaryQuery` 筛选字段表](#41-输入参数与-query-json-筛选字段)；`None` 或 `{}` 导出全库 |
+| `coord_type` | `str \| None = None` | 可选，指定筛选条件中 `bbox` 的输入坐标系（`"wgs84"` / `"gcj02"` / `"bd09"`） |
+| `output_coord_type` | `str \| None = None` | 可选，指定输出几何的坐标系（`"wgs84"` / `"cgcs2000"` / `"gcj02"` / `"bd09"`） |
 
 - **返回值**：标准 GeoJSON `FeatureCollection` 字典（`{"type": "FeatureCollection", "numberReturned": int, "features": [...]}`）。
+
+#### `tb.convert_coord(lon, lat, from_coord, to_coord) -> tuple[float, float]`
+
+在 `"wgs84"`、`"cgcs2000"`、`"gcj02"` 与 `"bd09"` 之间转换经纬度坐标，返回 `(out_lon, out_lat)`，输入无效时抛出 `TerraBoundError`。
 
 #### 缓存控制方法
 

@@ -41,5 +41,7 @@ pip install -r requirements.txt
 ## 章节导航
 
 - **[边界采集与缝合（ETL）](../etl-boundaries/)**：WOF 下载、宽松源多边形补洞、天地图中国省市县权威图层替换、`adm4` 街镇自定义导入与争议区处理。
-- **[多语言词典构建（i18n）](../i18n-dictionaries/)**：配置驱动与 SQLite 数仓化多语言流水线、优先级控制与无 ODbL 商业构建。
-- **[数据来源与许可合规](../provenance-license/)**：上游数据源许可证矩阵、ODbL v1.0 传染性边界与署名要求。
+- **[中国村居（ADM4–ADM5）扩展切片流水线](../china-villages/)**：分省 ADM4/ADM5 `.fgb` + `.tbidx` 运行期扩展切片生成、CRS 纠偏、国家统计局五级代码校验与中文语言包产出。
+- **[多语言词典构建（i18n）](../i18n-dictionaries/)**：配置驱动与 SQLite 数仓化多语言流水线、优先级控制与商业宽松数据源。
+- **[国家级基础元数据（`adm0_meta.json`）](../adm0-metadata/)**：与语言包解耦的国家/地区 ISO 编码、电话区号、旗帜 Emoji、货币码及邮编正则校验。
+- **[数据来源与许可合规](../provenance-license/)**：上游宽松数据源许可证矩阵、禁止传染与非商用条款边界及署名要求。

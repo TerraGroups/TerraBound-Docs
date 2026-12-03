@@ -73,9 +73,12 @@ python tools/check_geometry.py target/sample.fgb --output target/geometry-report
 | `-i, --input <PATH>` | 是 | — | 输入的 Schema 1 `.geojson`/`.json` 或 `.fgb` 文件路径 |
 | `-o, --output <PATH>` | 未传 `--lod-dir` 时必填 | — | 输出 `.fgb`（或 `.geojson`/`.json`）路径；先写临时文件并重载逐实体核对一致后原子替换 |
 | `-s, --simplify <DEG>` | 否 | `0.0` | 共享边界一致的 Visvalingam-Whyatt 保拓扑简化容差（单位：度；`0.0` 表示无损原精度） |
-| `--max-level <0..4>` | 否 | 保留全部层级 | 将深于该层级的行政面向上溶解（dissolve）至父级轮廓（`0`=国家，`1`=省/州，`2`=地市，`3`=区县，`4`=乡镇） |
-| `--lod-dir <DIR>` | 未传 `--output` 时必填 | — | 在临时目录依次生成 `boundaries.fgb`（`0.0°`）、`boundaries_l2.fgb`（`0.001°`）、`boundaries_l1.fgb`（`max_level=1, 0.01°`）、`boundaries_l0.fgb`（`max_level=0, 0.05°`），全部校验通过后原子落盘；任一档失败均非零退出 |
+| `--max-level <0..5>` | 否 | 保留全部层级 | 将深于该层级的行政面向上溶解（dissolve）至父级轮廓（`0`=国家，`1`=省/州，`2`=地市，`3`=区县，`4`=乡镇，`5`=村居） |
+| `--lod-dir <DIR>` | 未传 `--output` 或 `--index-*` 时必填 | — | 在临时目录依次生成 `boundaries.fgb`（`0.0°`）、`boundaries_l2.fgb`（`0.001°`）、`boundaries_l1.fgb`（`max_level=1, 0.01°`）、`boundaries_l0.fgb`（`max_level=0, 0.05°`），全部校验通过后原子落盘；任一档失败均非零退出 |
 | `--skip-l3` | 否 | `false` | 配合 `--lod-dir` 使用，跳过生成 `boundaries.fgb`（适用于服务端启动时通过 `--data` 复用已有原精度主库） |
+| `--build-sidecar-index` | 否 | `false` | 与 `--output <file.fgb>` 配合使用，编译同时在旁路写出只读 `.tbidx` 属性索引 |
+| `--index-fgb <PATH>` | 独立旁路建索引模式 | — | 为已有 `.fgb` 文件构建只读 `.tbidx` 旁路索引，**不修改原 `.fgb` 文件**（详见 [运行期 ADM4–ADM5 扩展切片](../extensions-adm4-adm5/)） |
+| `--index-fgb-dir <DIR>` | 独立旁路建索引模式 | — | 批量为目录 `<DIR>` 内所有 `*.fgb` 分片构建 `.tbidx` 旁路索引，不改动原 `.fgb` 文件 |
 
 ---
 
@@ -115,6 +118,7 @@ python tools/check_geometry.py target/custom.fgb --source target/custom_schema1.
 | `pack --lod-dir <DIR>` | 与 `--data` 二选一 | 输入的 LOD 目录（须含 `boundaries.fgb`，自动一并打包存在的 `boundaries_l0.fgb`..`boundaries_l2.fgb` 至 `<output>/data/` 并写入 `release.json` 的 `lods` 字段） |
 | `pack --provenance <PATH>` | 是 | `schema_version: 1` 的来源清单，须含每个数据源的 `id`、`version`、`acquired_from`、`sha256`、`crs`、`coverage` 与本地 `license_materials` 附件 |
 | `pack --i18n <DIR>` | 否 | 可选多语言包目录（含 `manifest.json` 与 `<lang>.json`） |
+| `pack --extension <PATH>` | 否（可重复） | 将 ADM4–ADM5 扩展 `.fgb` 分片（及同目录 `.tbidx`，若存在）打包至 `data/extensions/` 并写入 `release.json` `"extensions"` |
 | `pack --output <DIR>` | 是 | 新建不可变发布输出目录（目录不可预先存在） |
 | `verify <MANIFEST>` | 是 | 独立校验已有 `release.json` 的 `release_id` 及目录内所有文件的字节长度与 SHA-256 摘要 |
 
@@ -150,6 +154,7 @@ python tools/build/inspect_sdk.py dist/sdk-builds
 | `pack --data <PATH>` | 与 `--lod-dir` 二选一 | 与 `dataset-binding.json` 匹配的 `.fgb` 单主库文件 |
 | `pack --lod-dir <DIR>` | 与 `--data` 二选一 | 包含 `boundaries.fgb`（须与 `dataset-binding.json` 匹配）及 `boundaries_l0.fgb`..`boundaries_l2.fgb` 的 LOD 目录 |
 | `pack --i18n <DIR>` | 是 | 由 `prepare_release_languages.py` 生成的语言包目录 |
+| `pack --extension <PATH>` | 否（可重复） | 附带打包 ADM4–ADM5 扩展 `.fgb` 分片（及同目录 `.tbidx`）至 `data/extensions/` |
 | `pack --provenance <PATH>` | 是 | 上游来源清单 `provenance.json` |
 | `pack --output-root <DIR>` | 是 | 输出根目录（生成 `<output-root>/<target>/release.json`，仅保留运行必需产物，不包含 `docs/`、`CHANGELOG.md`、`Cargo.lock` 或 `examples/`） |
 | `archive <DIRECTORY> <OUTPUT>` | 是 | 将 `<DIRECTORY>` 打包为确定性元数据的 `.zip` 或 `.tar.gz` 压缩包，归档前缀自动映射为干净的 `<os>-<arch>` 名称（例如 `terrabound-1.0.0-linux-amd64`，不含 `unknown`） |

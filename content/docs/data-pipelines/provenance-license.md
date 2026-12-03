@@ -1,6 +1,6 @@
 ---
 title: "Data Provenance & Licensing"
-description: "Upstream dataset provenance, license matrix (Permissive vs ODbL v1.0 Share-Alike boundaries), and required attributions."
+description: "Upstream dataset provenance, permissive license matrix, prohibited Share-Alike/non-commercial terms, and required attributions."
 weight: 40
 ---
 
@@ -20,9 +20,9 @@ When building real-world global or regional offline bundles via `etl/`, observe 
 
 ---
 
-## Upstream Data License Classification & Share-Alike ("Virality") Boundaries
+## Upstream Data License Matrix
 
-> **Software Code vs. Data Artifacts**: Share-Alike database licenses such as **ODbL v1.0** apply strictly to the **database** itself—they **never** infect TerraBound's MIT-licensed Rust engine, C ABI, Python SDK, ETL/i18n scripts, or host applications calling the SDK. However, if you run optional ODbL ingestion scripts (`backfill_boundaries.py` Overpass queries, `osm_enricher.py`, or `ingest_dr5hn.py`) and **publicly distribute or convey** the resulting `.fgb` boundary files or `<lang>.json` i18n packs, those compiled data bundles constitute **Derivative Databases** under ODbL v1.0 and carry Share-Alike, Attribution, and Keep-Open obligations on the data bundle.
+> **Permissive-First Policy**: TerraBound's ETL and i18n pipelines enforce commercially permissive, non-Share-Alike upstream sources (`CC0`, `CC-BY 4.0`, `CC BY-IGO`, `Unicode License`, `Licence Ouverte / Etalab`, `Public Domain`), automatically rejecting `ODbL`, `CC BY-SA`, and non-commercial datasets (such as GADM).
 
 | Tier | Upstream Source | Tool / Script in Repo | License | Commercial Use | Share-Alike ("Viral" on Data Bundle)? | Required Obligations When Distributing Data |
 | --- | --- | --- | --- | :---: | :---: | --- |
@@ -31,29 +31,27 @@ When building real-world global or regional offline bundles via `etl/`, observe 
 | **Permissive / Attribution-Only** | **geoBoundaries (`gbOpen`)** | `backfill_boundaries.py` (`by_wof_id`, `source=geoboundaries:<id>`) | Per layer: **CC BY 3.0 IGO / CC BY 4.0 / Public Domain** accepted; `ODbL`, `CC BY-SA`, non-commercial and "Other" layers rejected automatically | Yes | **No** | Cite geoBoundaries (Runfola et al. 2020) and the per-layer license and original source |
 | **Permissive / Public Domain** | **Wikidata (`labels`, `P300`, `P625`, standards claims)** | `fetch_concordance_i18n.py`, `enrich_wikidata_standards.py`, `enrich_concordances.py` | **CC0 1.0** | Yes | **No** | None |
 | **Permissive / Attribution-Only** | **Unicode CLDR** | `enrich_concordances.py cldr` | **Unicode License v3** | Yes | **No** | Include Unicode copyright & permission notice |
-| **Permissive / Attribution-Only** | **GeoNames (`allCountries.txt`, `alternateNamesV2.txt`)** | `enrich_concordances.py enrich-ids`, `fetch_concordance_i18n.py` | **CC-BY 4.0** | Yes | **No** | Attribution to GeoNames (`https://www.geonames.org/`) |
-| **Share-Alike Database (Optional)** | **OpenStreetMap (Overpass / Nominatim)** | `backfill_boundaries.py` (`by_wof_id`), `osm_enricher.py` | **ODbL v1.0** | Yes | **Yes (Data Bundle Only)** | ODbL attribution (`© OpenStreetMap contributors`), Derivative Database Share-Alike & Keep-Open on distributed `.fgb` / `<lang>.json` |
-| **Share-Alike Database (Optional)** | **`dr5hn/countries-states-cities-database` (CSC-DB)** | `ingest_dr5hn.py` (`source_code='dr5hn'`, `dr5hn_places`) | **ODbL v1.0** | Yes | **Yes (Data Bundle Only)** | ODbL attribution, Derivative Database Share-Alike & Keep-Open on `<lang>.json` (and `.fgb` if `apply_resolved_names.py` writes `dr5hn`-resolved names back) |
+| **Permissive / Attribution-Only** | **GeoNames (`allCountries.txt`, `alternateNamesV2.txt`, `countryInfo.txt`)** | `enrich_concordances.py enrich-ids`, `fetch_concordance_i18n.py`, `build_adm0_meta.py` | **CC-BY 4.0** | Yes | **No** | Attribution to GeoNames (`https://www.geonames.org/`) |
 | **Share-Alike Content (Optional)** | **Wikipedia Article / Table Text** | `fetch_wikipedia_places.py`, `evidence_enricher.py` | **CC BY-SA 4.0** *(structured Wikidata labels/sitelinks are CC0)* | Yes | **Conditional** | Short factual place names generally lack copyrightability, but strict zero-Share-Alike builds may also omit `wikipedia` / `web_evidence` in favor of `wikidata` (`CC0`) |
 | **Non-Commercial / Restricted** | **GADM (`gadm.org`)** | *(Not bundled; do not use commercially)* | **GADM Custom Non-Commercial** | **No** | — | **Prohibits commercial use and redistribution** without a separate commercial license |
 
 ---
 
-## Permissive Replacements for OSM & CSC-DB (`dr5hn`)
+## Permissive Boundary Backfill & Multilingual Coverage
 
-If your deployment requires a **100% permissive, Share-Alike-free commercial data bundle** (relying solely on `CC0`, `CC-BY 4.0`, `Unicode License`, and authoritative national open data), exclude OSM and CSC-DB and use the following verified replacements:
+All bundled pipelines rely exclusively on commercially permissive datasets (`CC0`, `CC-BY 4.0`, `Unicode License`, and open national statistical/cadastral releases):
 
-### 1. Replacing OSM Subnational Polygon Backfill (`etl/backfill_boundaries.py`)
+### 1. Permissive Subnational Polygon Backfill (`etl/backfill_boundaries.py`)
 
-`backfill_boundaries.py` is permissive by default. Its stages run in order:
+`backfill_boundaries.py` runs strictly permissive sources in order:
 
 1. Local curated layers (`--local-backfill-dir`, fetched by `etl/fetch_permissive_boundaries.py`).
 2. Natural Earth 10m Admin-0/Admin-1 (`CC0`).
 3. geoBoundaries `gbOpen`, gated on each layer's `boundaryLicense`.
 
-OSM Overpass runs only with `--enable-osm`; with OSM off, any existing `osm:*`/`ODbL` entries are dropped from the output automatically. Every record carries `source` and `license` fields.
+Any pre-existing non-permissive or Share-Alike entries (`ODbL`, `CC BY-SA`, non-commercial, or GADM) are dropped automatically before saving. Every record carries `source` and `license` fields.
 
-Measured on 2026-11-27 against the full 472-record WOF Point-only gap list. 237 of those records are in the excluded `TW`/`HK`, so 235 are in scope. For comparison, the previous OSM run filled 114 records, 21 of them in `TW`.
+Measured on 2026-11-27 against the full 472-record WOF Point-only gap list (237 of those records are in the excluded `TW`/`HK`, leaving 235 in scope):
 
 | Result | Count | Detail |
 | --- | ---: | --- |
@@ -64,7 +62,7 @@ Measured on 2026-11-27 against the full 472-record WOF Point-only gap list. 237 
 | Not license-eligible | 7 layers | geoBoundaries `KIR ADM2`, `LKA ADM1`, `MWI ADM3`, `ARE ADM1` (`ODbL`); `TKM ADM2` (`CC BY-SA 3.0`); `LSO ADM2`, `TUV ADM3` (`Other - Direct Permission`) |
 | Still unfilled (in scope) | 34 | No permissive source; see below |
 
-In total, 201 of the 235 in-scope records now have permissive polygons. Every local layer is declared with its license in `etl/config.json` (`compliance.permissive_backfill.local_sources[]`). The fetcher refuses a source whose declared license fails the gate.
+In total, 201 of the 235 in-scope records have permissive polygons. Every local layer is declared with its license in `etl/config.json` (`compliance.permissive_backfill.local_sources[]`). The fetcher refuses a source whose declared license fails the gate.
 
 | Local source (`id`) | Records | License | Attribution |
 | --- | ---: | --- | --- |
@@ -111,15 +109,15 @@ When adding sources:
 - US Census TIGER does not cover the freely associated states (`FM`, `MH`, `PW`).
 - IGN ADMIN EXPRESS does not cover `NC` or `PF`.
 
-### 2. Replacing OSM & CSC-DB Multilingual Translations (`i18n/`)
+### 2. Permissive Multilingual Coverage & Cross-Verification (`i18n/`)
 
-Across 49,188 global entities, `dr5hn` (`0%–0.78%`) and `osm` (`0.01%–1.55%`) account for fewer than `2%` of winning names because higher-priority permissive sources already cover >98% of authoritative toponyms. Replace them completely with non-ODbL tools already built into `i18n/`:
+The `i18n/` toolchain builds global multilingual dictionaries purely from permissive sources:
 
-1. **Recover Missing `gn:id` & `wd:id` Concordances Permissively**: Run `enrich_concordances.py enrich-ids --geonames-all data/geonames/allCountries.txt --resolve-wd-from-gn --search-wikidata` (`CC-BY 4.0` + `CC0`) to spatially and lexically link entities without relying on `ingest_dr5hn.py` or `osm_enricher.py --nominatim-missing`.
+1. **Recover `gn:id` & `wd:id` Concordances**: Run `enrich_concordances.py enrich-ids --geonames-all data/geonames/allCountries.txt --resolve-wd-from-gn --search-wikidata` (`CC-BY 4.0` + `CC0`) to spatially and lexically link entities cleanly.
 2. **Pull Exhaustive Permissive Authority Labels**: Run `enrich_concordances.py cldr` (`Unicode License`) and `fetch_concordance_i18n.py --alternate-names data/geonames/alternateNamesV2.txt --refresh-sitelinks` (`CC0` Wikidata labels + `P36` capital / `P138` eponymous seat fallback + `CC-BY 4.0` GeoNames offline dump), supplemented by native WOF `name:<lang>_x_preferred` properties (`CC0` / `CC-BY 4.0`).
-3. **Upgrade `zh-hk` & Long-Tail Scripts Deterministically**: Run `enrich_zhhk_opencc.py` (Apache-2.0 OpenCC `s2hk` over verified `zh` names, replacing the largest `osm` cohort in `zh-hk`) followed by `transliterator.py` (MIT rule-based phonetic transliteration + localized administrative suffixes).
+3. **Upgrade `zh-hk` & Long-Tail Scripts Deterministically**: Run `enrich_zhhk_opencc.py` (Apache-2.0 OpenCC `s2hk` over verified `zh` names) followed by `transliterator.py` (MIT rule-based phonetic transliteration + localized administrative suffixes).
 
-### 3. Replacing CSC-DB Coordinates & OSM `ISO 3166-2` Codes
+### 3. Permissive Coordinates & National Standard Codes
 
-- **Entity Coordinates (for spatial matching)**: Use **Wikidata `P625` (`CC0`)** (queried directly by `fetch_wikipedia_places.py --backfill-from-wikidata` when `dr5hn_places` is absent) and **GeoNames `allCountries.txt` (`CC-BY 4.0`)** instead of `dr5hn_places`.
-- **`ISO 3166-2` & National Standard Codes**: Use **Wikidata `P300` (`ISO 3166-2`, 4,168+ entities) and 40+ national code properties (`CC0`)** via `enrich_wikidata_standards.py`, combined with **Unicode CLDR subdivision codes** (`enrich_concordances.py cldr`).
+- **Entity Coordinates (for spatial matching)**: Uses **Wikidata `P625` (`CC0`)** (queried by `fetch_wikipedia_places.py --backfill-from-wikidata`) and **GeoNames `allCountries.txt` (`CC-BY 4.0`)**.
+- **`ISO 3166-2` & National Standard Codes**: Uses **Wikidata `P300` (`ISO 3166-2`, 4,168+ entities) and 40+ national code properties (`CC0`)** via `enrich_wikidata_standards.py`, combined with **Unicode CLDR subdivision codes** (`enrich_concordances.py cldr`).

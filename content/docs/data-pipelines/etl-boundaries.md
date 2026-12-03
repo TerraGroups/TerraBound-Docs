@@ -69,46 +69,42 @@ python etl/hierarchy_manager.py --config path/to/config.json --root path/to/data
 
 ### 1.3 `backfill_boundaries.py` — Supplemental Polygon Backfill for WOF Gaps
 
-Optional helper for global WOF builds where certain WOF county/region records only have Point geometries, or where a country (`KO`/`XK`) lacks an Admin-0 polygon. Sources run in order — (1) a local permissive GeoJSON folder, (2) Natural Earth 10m Admin-0/Admin-1 (`CC0`), (3) geoBoundaries `gbOpen` gated on `boundaryLicense`, (4) optional OSM Overpass (`ODbL`, off by default) — and each stage only fills `wof_id`s earlier stages left empty. Every polygon passes `check_geometry` and is written to `supplemental_boundaries.json` (consumed by `stitcher.py`) with `source` and `license` fields.
+Optional helper for global WOF builds where certain WOF county/region records only have Point geometries, or where a country (`KO`/`XK`) lacks an Admin-0 polygon. Sources run in order — (1) a local permissive GeoJSON folder, (2) Natural Earth 10m Admin-0/Admin-1 (`CC0`), (3) geoBoundaries `gbOpen` gated on `boundaryLicense` — and each stage only fills `wof_id`s earlier stages left empty. Every polygon passes `check_geometry` and is written to `supplemental_boundaries.json` (consumed by `stitcher.py`) with `source` and `license` fields.
 
-> **ODbL v1.0 Share-Alike Warning & Permissive Alternatives**:
+> **Permissive-Only License Enforcement**:
 > - Country-level (`by_country`: `KO`/`XK`) polygons come from **Natural Earth 10m (`CC0`)**. `BQ` and `SJ` are merged into the Netherlands/Norway in Natural Earth 10m and have no standalone Admin-0, so no polygon is produced for them.
-> - Subnational (`by_wof_id`) polygons come from permissive sources only by default. Measured on 2026-11-27 against the full 472-record gap list (235 outside the excluded `TW`/`HK`): local curated layers filled 153 (HDX COD-AB `CC BY-IGO`, US Census TIGER Public Domain, Géorep / IGN Licence Ouverte, French Polynesia `CC-BY`), geoBoundaries 44 and Natural Earth Admin-1 4, for 201 total. The 34 in-scope records still unfilled have no permissive source (e.g. `LS` constituencies, pre-1995 `AM` raions, `TT` wards, `TK` atolls, and WOF records tagged with the wrong country); `stitcher.py --fallback-missing-counties` covers them with WOF's native parent polygons. Per-source counts, licenses, attribution lines and the full list: [`data/PROVENANCE.md`](../provenance-license/).
-> - `osm:*` (`ODbL v1.0`) records are written only with `--enable-osm` (or `compliance.source_switches.osm=true`); shipping them in a distributed `.fgb` makes that bundle an ODbL **Derivative Database** (the MIT engine/SDK and host code are never affected). **With OSM disabled, the script automatically drops existing `osm:*`/`ODbL` entries from `--output`** — otherwise they would hold their `wof_id`s, block permissive sources, and then be discarded by `stitcher.py`. Do **not** use GADM (`gadm.org`) in commercial builds (non-commercial license).
+> - Subnational (`by_wof_id`) polygons come from permissive sources only. Measured on 2026-11-27 against the full 472-record gap list (235 outside the excluded `TW`/`HK`): local curated layers filled 153 (HDX COD-AB `CC BY-IGO`, US Census TIGER Public Domain, Géorep / IGN Licence Ouverte, French Polynesia `CC-BY`), geoBoundaries 44 and Natural Earth Admin-1 4, for 201 total. The 34 in-scope records still unfilled have no permissive source (e.g. `LS` constituencies, pre-1995 `AM` raions, `TT` wards, `TK` atolls, and WOF records tagged with the wrong country); `stitcher.py --fallback-missing-counties` covers them with WOF's native parent polygons. Per-source counts, licenses, attribution lines and the full list: [`data/PROVENANCE.md`](../provenance-license/).
+> - `backfill_boundaries.py` automatically drops non-permissive or Share-Alike entries (`ODbL`, `CC BY-SA`, non-commercial, or GADM) from `--output` before saving. Do **not** use GADM (`gadm.org`) in commercial builds (non-commercial license).
 
 ```bash
 # Fetch the curated permissive layers declared in config.json (HDX COD-AB, TIGER, Géorep, IGN, ...)
 python etl/fetch_permissive_boundaries.py
 
-# Default permissive run (local curated layers + Natural Earth 10m CC0 + license-gated geoBoundaries gbOpen; OSM disabled)
+# Permissive run (local curated layers + Natural Earth 10m CC0 + license-gated geoBoundaries gbOpen)
 python etl/backfill_boundaries.py \
   --gaps data/wof_raw/wof_boundary_gaps.json \
   --local-backfill-dir data/wof_raw/permissive_boundaries \
   --output data/wof_raw/supplemental_boundaries.json
 
-# Optional: extract/refresh Point-only gaps from a WOF archive and strip legacy OSM/ODbL entries
+# Optional: extract/refresh Point-only gaps from a WOF archive before backfilling
 python etl/backfill_boundaries.py \
   --extract-gaps-from data/wof_raw/whosonfirst-data-admin-latest.tar \
   --gaps data/wof_raw/wof_boundary_gaps.json \
-  --purge-osm \
   --output data/wof_raw/supplemental_boundaries.json
 ```
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--config <PATH>` | `etl/config.json` | ETL JSON configuration (`compliance.source_switches.osm` defaults to `false`) |
+| `--config <PATH>` | `etl/config.json` | ETL JSON configuration path |
 | `--gaps <PATH>` | `data/wof_raw/wof_boundary_gaps.json` | Input JSON listing `point_records` (`wof_id`, `wd_id`, `placetype`, `iso_country`, `name`, `coords`) |
 | `--extract-gaps-from <PATH>` | None | Scan a WOF `.db` or `.tar*` archive to generate/refresh `--gaps` before backfilling |
 | `--local-backfill-dir <DIR>` | None | Folder of permissive `<ISO2>_*.geojson` files, usually the output of `fetch_permissive_boundaries.py`. Its `sources.json` manifest supplies each file's `source`, `license` and `placetypes`; files whose manifest license fails the gate are skipped, and files without a manifest entry are tagged `local_verified_permissive` |
 | `--output <PATH>` | `data/wof_raw/supplemental_boundaries.json` | Output JSON (`by_wof_id` and `by_country`) consumed by `stitcher.py` |
 | `--enable-geoboundaries` / `--disable-geoboundaries` | `true` (from config) | Toggle geoBoundaries `gbOpen` API backfill (strictly gated to `CC BY 4.0` / `CC0` / `Public Domain` via `boundaryLicense`) |
 | `--enable-natural-earth` / `--disable-natural-earth` | `true` (from config) | Toggle Natural Earth 10m Admin-0 (`KO`/`XK`) & Admin-1 (`region` gaps) `CC0` backfill |
-| `--enable-osm` / `--disable-osm` | `false` (from config) | Toggle optional `ODbL-1.0` OpenStreetMap Overpass backfill |
-| `--purge-osm` | `false` | Remove existing `osm:*` / `ODbL` entries from `--output` before saving (automatic when OSM is disabled; use with OSM enabled to force a refetch) |
 | `--rebuild` | `false` | Ignore the existing `--output` and rebuild every entry from the enabled sources (use after adding or changing sources) |
 | `--cache-dir <DIR>` | `data/wof_raw/.backfill_cache` | Disk cache of downloaded Natural Earth / geoBoundaries responses; delete it to refresh upstream data |
 | `--no-cache` | `false` | Always download instead of using `--cache-dir` |
-| `--batch-size <N>` | `30` | Number of Wikidata QIDs queried per Overpass request (when `--enable-osm` is active) |
 
 Matching guards apply to every source:
 
@@ -191,7 +187,6 @@ python etl/stitcher.py \
 | `--allow-partial-layers` | No | `false` | When some configured `custom_overlays` layer files are missing, default behavior blocks and prompts to supply them; pass this flag to print hierarchy impact warnings and force continuation |
 | `--repair-wof` | No | `false` | Sanitize rings, split antimeridian-crossing geometries, and repair minor self-intersections in raw WOF tar inputs (skipping unrepairable records) |
 | `--supplemental-boundaries <PATH>` | No | `data/wof_raw/supplemental_boundaries.json` (if present) | Optional JSON from `backfill_boundaries.py` supplying polygons for Point-only WOF records and missing countries |
-| `--enable-osm` / `--disable-osm` | No | `compliance.source_switches.osm` (`false`) | Allow or exclude `ODbL-1.0` `osm:*` entries inside `--supplemental-boundaries` (permissive Natural Earth / geoBoundaries entries are always kept) |
 | `--fallback-missing-counties` | No | `false` | For WOF tar inputs, emit `macrocounty` → `region` → `country` polygons for countries that have no `county` polygons. For countries touched by `--supplemental-boundaries` (often only partly covered by backfilled counties), every coarser level is emitted as the residual that finer levels leave uncovered (slivers dropped), so partial backfill never opens holes |
 | `--quantize <DECIMALS>` | No | Disabled | Currently disabled (raises `ValueError`) pending shared-boundary metric validation; keep omitted for lossless `f64` coordinates |
 
@@ -203,6 +198,8 @@ python etl/stitcher.py \
 - `mandatory_excluded_countries` (`string[]`): ISO2 country/region codes whose geometries are excluded from WOF (e.g., `["CN", "TW", "HK", "MO"]`). When `--wof-source` is provided, WOF records for these codes are still indexed by `WofEnrichmentIndex` (matching by code → normalized name → spatial overlap) to enrich `custom_overlays` with multilingual names and `wd:id`/`gn:id` concordances.
 
 ### 2.2 `custom_overlays[]`
+
+> **Note**: Compile-time `custom_overlays` here replace a country's base polygons (or bake `adm4` directly into the base dataset) inside `TerraBound-Data` before `.fgb` compilation. To extend an existing global `.fgb` or `release.json` with regional `ADM4`–`ADM5` shards at runtime without rebuilding the base dataset, use [Runtime ADM4–ADM5 Extensions](../../engine/extensions-adm4-adm5/).
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |

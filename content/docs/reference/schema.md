@@ -4,7 +4,7 @@ description: "Authoritative Schema 1 GeoJSON specification, FlatGeobuf encoding,
 weight: 10
 ---
 
-This document specifies TerraBound 1.0.0's data format (Schema 1), spatial resolution and business decision contracts, complete HTTP API input/output schemas, C ABI (ABI 1), and production operations guidelines.
+This document specifies TerraBound 1.1.0's data format (Schema 1), spatial resolution and business decision contracts, complete HTTP API input/output schemas, C ABI (ABI 1), and production operations guidelines.
 
 ---
 
@@ -20,8 +20,8 @@ Each administrative division corresponds to a `Feature` inside a GeoJSON `Featur
 | `stable_id` | `string` | Globally unique entity identifier, non-empty, max 512 UTF-8 bytes |
 | `source_id` | `string` | Upstream source identifier, non-empty, max 512 UTF-8 bytes |
 | `adm0` | `AdminUnit` | Required; `code` must be 2-letter uppercase ISO 3166-1 alpha-2 |
-| `adm1` / `adm2` / `adm3` / `adm4` | `AdminUnit \| null` | Standardized 5-tier schema (`adm1`=Province/State, `adm2`=Prefecture/Macrocounty, `adm3`=District/County, `adm4`=Township/Subdistrict; standard WOF builds populate `adm0`–`adm3`, while custom `adm4` can be imported via `layers.township`—see [ETL & Boundary Stitching](../../data-pipelines/etl-boundaries/)) |
-| `code` / `level` | `string / u8` | Optional derived fields; if present, must match the deepest populated unit (`0..=4`) |
+| `adm1` / `adm2` / `adm3` / `adm4` / `adm5` | `AdminUnit \| null` | Standardized 6-tier schema (`adm1`=Province/State, `adm2`=Prefecture/Macrocounty, `adm3`=District/County, `adm4`=Township/Subdistrict, `adm5`=Village/Community; standard WOF builds populate `adm0`–`adm3`, while regional `adm4`–`adm5` shards attach via [Runtime Extensions](../../engine/extensions-adm4-adm5/) or `layers.township`) |
+| `code` / `level` | `string / u8` | Optional derived fields; if present, must match the deepest populated unit (`0..=5`) |
 
 `AdminUnit` structure:
 - `stable_id`: Unique unit identity, also used as the lookup key in external i18n language packs.
@@ -45,8 +45,8 @@ Reference sample: [`data/sample/sample.geojson`](https://github.com/TerraGroups/
 
 ### 2.1 Resolution Priority & Business Decision Rules
 
-1. **`exact`**: The coordinate lies inside a polygon or within boundary tolerance (`1e-7°`, excluding holes). Deepest administrative level wins (`adm4 > adm3 > adm2 > adm1 > adm0`); ties at the same level resolve deterministically by lexicographical `stable_id`.
-2. **`nearest_snap`**: When `exact` misses and `allow_snap = true` (enabled by default), searches for the closest polygon edge (including hole edges) within geodesic `snap_threshold_meters` (default `50,000` m, max `100,000` m) and populates `snap_distance_meters`. **Guidance**: Keep snapping enabled (with an application-appropriate `snap_distance_meters` cutoff) for coastal/island GPS drift; **set `allow_snap = false` whenever strict point-in-polygon containment is required**.
+1. **`exact`**: The coordinate lies inside a polygon or within boundary tolerance (`1e-7°`, excluding holes). Phase 1 checks all spatially intersecting extension shards and the primary engine first: deepest administrative level wins (`adm5 > adm4 > adm3 > adm2 > adm1 > adm0`); same-level overlaps resolve by **Last-Wins** (later attached extension wins), then lexicographical `stable_id`.
+2. **`nearest_snap`**: Runs in Phase 2 **only when no layer matches `exact`**. When `allow_snap = true` (enabled by default), searches all layers for the closest polygon edge (including hole edges) within geodesic `snap_threshold_meters` (default `50,000` m, max `100,000` m) and populates `snap_distance_meters`. **Guidance**: Keep snapping enabled (with an application-appropriate `snap_distance_meters` cutoff) for coastal/island GPS drift; **set `allow_snap = false` whenever strict point-in-polygon containment is required**.
 3. **`disputed_area`**: When strict exact mode (`allow_snap = false`) is requested and the point falls outside all polygons inside a narrow unclaimed cross-border micro-seam (`<= 2,000` m from polygons of at least two distinct `adm0.code` countries, e.g., after disputed-border clipping/sliver pruning):
    - `match_type = "disputed_area"`, `stable_id = null`, `resolved_level = null`, `hierarchy_codes = []`, `adm0.code = "ZZ"` (`"Disputed Area"` / `"争议地区"`)
    - `formatted_address = "<Nearest Reference>附近，争议地区"` (for `zh*`, preferring the authoritative custom overlay side—e.g., `"中国西藏自治区山南市错那市附近，争议地区"`) or `"Near <Nearest Reference>, Disputed Area"`, with `snap_distance_meters` recording distance to the reference boundary.
@@ -60,8 +60,8 @@ Reference sample: [`data/sample/sample.geojson`](https://github.com/TerraGroups/
 `BoundaryQuery` supports the following filters (at least one non-blank criterion required; `NULL`/`None`/`{}` in C ABI / Python SDK or an unfiltered HTTP `GET /api/v1/boundary` exports all features in the selected tier):
 - **Exact Entity Round-Trip (Recommended)**: Pass `ResolveResult.stable_id` directly as `{"stable_id": "<id>"}` (or `?stable_id=<id>`) for an unambiguous $O(1)$ lookup.
 - **Code Lookup**: Combine `adm0`, `code_scheme`, and `code` (e.g., `{"adm0": "FR", "code_scheme": "synthetic", "code": "test-1"}`). Omitting `adm0` when two countries share the same numeric code returns all matching countries' entities.
-- **Name Search & Disambiguation**: `name` supports full Chinese/English/local names, case-insensitive matching, and common short names (e.g., stripping `District`/`County`/`区`/`县`). Homonyms return **all matching entities** sorted deterministically by `stable_id`; disambiguate with `adm0`, `adm1`, `adm2`, `adm3`, `adm4`.
-- **Viewport & Depth Filters**: `bbox` (`[min_lon, min_lat, max_lon, max_lat]`) performs **R-Tree bounding-box intersection filtering**—returning complete, unclipped features whose bounding box intersects `bbox` (**no geometric clipping**). `max_level` (`0..=4`) filters by maximum administrative depth.
+- **Name Search & Disambiguation**: `name` supports full Chinese/English/local names, case-insensitive matching, and common short names (e.g., stripping `District`/`County`/`区`/`县`/`街道`/`社区居委会`). Homonyms return **all matching entities** sorted deterministically by `stable_id`; disambiguate with `adm0`, `adm1`, `adm2`, `adm3`, `adm4`, `adm5`.
+- **Viewport & Depth Filters**: `bbox` (`[min_lon, min_lat, max_lon, max_lat]`) performs **R-Tree bounding-box intersection filtering**—returning complete, unclipped features whose bounding box intersects `bbox` (**no geometric clipping**) while automatically suppressing parent `ADM3`/`ADM4` polygons covered by deeper attached extensions. `max_level` (`0..=5`) filters by maximum administrative depth.
 
 ### 2.3 Multi-Language Fallback Semantics
 
@@ -79,7 +79,8 @@ Requested `lang` is normalized to lowercase hyphenated form (e.g., `zh_HK` → `
 | `GET /api/v1/info` | Engine mode, `primary_source`, spatial `bounds`, loaded languages, loaded LODs, and `mmap_stats` |
 | `POST /api/v1/resolve` | Single-coordinate resolution (always uses the primary engine) |
 | `POST /api/v1/batch_resolve` | Batch resolution (1–1,000 points; per-point input errors are reported inline by `index`) |
-| `GET /api/v1/boundary` | Streaming GeoJSON `FeatureCollection` (or `?format=compact`) filtered by `stable_id`, `code`, `name`, `adm0..adm4`, `bbox`, `zoom`, `lod`, `max_level` |
+| `POST /api/v1/convert` | Convert `(longitude, latitude)` between `wgs84`, `cgcs2000`, `gcj02`, and `bd09` |
+| `GET /api/v1/boundary` | Streaming GeoJSON `FeatureCollection` (or `?format=compact`) filtered by `stable_id`, `code`, `name`, `adm0..adm5`, `bbox`, `zoom`, `lod`, `max_level` |
 
 ### 3.1 Primary Engine vs Progressive LOD Tiers (`L0`–`L3`)
 
@@ -87,8 +88,8 @@ Requested `lang` is normalized to lowercase hyphenated form (e.g., `zh_HK` → `
 | --- | --- | --- | --- | --- |
 | `L0` | `boundaries_l0.fgb` | `zoom < 4` | Country outlines (`max_level=0`, `0.05°`) | Global/continental map overview |
 | `L1` | `boundaries_l1.fgb` | `4 <= zoom < 8` | ADM1 state/province outlines (`max_level=1`, `0.01°`) | National/provincial map rendering |
-| `L2` | `boundaries_l2.fgb` | `8 <= zoom < 12` | Simplified full dataset (`max_level=None`, `0.001°`; `adm0`–`adm3` in standard WOF/overlay builds) | City/district mid-zoom rendering |
-| `L3` | `boundaries.fgb` | `zoom >= 12` | Full-precision dataset (`max_level=None`, `0.0°`; `adm0`–`adm3` in standard WOF/overlay builds) | **Primary point-resolution dataset** + high-zoom exact boundaries |
+| `L2` | `boundaries_l2.fgb` | `8 <= zoom < 12` | Simplified full dataset (`max_level=None`, `0.001°`; `adm0`–`adm3` in standard WOF/extension builds) | City/district mid-zoom rendering |
+| `L3` | `boundaries.fgb` | `zoom >= 12` | Full-precision dataset (`max_level=None`, `0.0°`; `adm0`–`adm3` in standard WOF/extension builds) | **Primary point-resolution dataset** + high-zoom exact boundaries |
 
 - **Full-Precision Primary Guarantee**: `/api/v1/resolve` and `/api/v1/batch_resolve` always execute against `primary`. When `--lod-dir <DIR>` is used without an explicit `--data` or `--release`, **`boundaries.fgb` must exist in `<DIR>`** or startup fails. To intentionally run degraded point resolution against `L2`/`L1`/`L0` in constrained setups, pass `--allow-degraded-lod`; `GET /api/v1/info` exposes `primary_source` (`"l3"`, `"explicit"`, or degraded `"l2"`/`"l1"`/`"l0"`).
 - **Shared Single File & Memory Instance (`boundaries.fgb`)**: `boundaries.fgb` is an unsimplified (`0.0°`) full-hierarchy `.fgb` identical to a standalone `--output <file.fgb>` build. You do **not** need a separate master `.fgb` copy on disk: `MultiLodEngine` shares a single `Arc<TerraBoundEngine>` (and single `mmap` / LRU cache) between `primary` and `levels[L3]`, and CLI, C/Python SDKs, and release scripts can point directly to `boundaries.fgb`.
@@ -125,11 +126,14 @@ All JSON endpoints share the envelope `{"code": <i32>, "message": "<string>", "d
 | --- | --- | --- |
 | `version` | `string` | Server version |
 | `mode` | `string` | `"in_memory"` or `"mmap"` |
+| `crs` | `string \| null` | Primary dataset CRS string (e.g., `"EPSG:4326"` or `"EPSG:4490"`) |
+| `coord_type` | `string` | Primary dataset canonical coordinate type (e.g., `"wgs84"`, `"cgcs2000"`) |
 | `primary_source` | `string` | Primary dataset source tag |
-| `feature_count` | `integer` | Polygon count in primary engine |
-| `bounds` | `number[4] \| null` | Dataset bounding box `[min_lon, min_lat, max_lon, max_lat]` |
+| `feature_count` | `integer` | Polygon count in the primary engine (excludes extension shard features) |
+| `bounds` | `number[4] \| null` | Combined bounding box `[min_lon, min_lat, max_lon, max_lat]` across primary dataset and attached extensions |
 | `loaded_languages` | `string[]` | Loaded i18n locale codes (e.g., `["en","ja","zh"]`) |
 | `loaded_lods` | `string[]` | Loaded LOD tiers (e.g., `["l0","l1","l2","l3"]`) |
+| `extensions` | `ExtensionLayerInfo[]` | Attached ADM4–ADM5 extension shards (`id`, `path`, `features`, `min_level`, `max_level`, `adm0`, `adm1`, `bounds`, `has_sidecar_index`) |
 | `mmap_stats` | `object \| null` | `null` in `in_memory` mode; in `mmap` mode: `{"features", "geometry_decodes", "cache_entries", "cache_weight_bytes", "cache_budget_bytes"}` |
 | `uptime_seconds` | `integer` | Process uptime in seconds |
 
@@ -142,7 +146,7 @@ All JSON endpoints share the envelope `{"code": <i32>, "message": "<string>", "d
 | --- | --- | --- | --- |
 | `longitude` | `number` | **Required** | Finite longitude `[-180.0, 180.0]` |
 | `latitude` | `number` | **Required** | Finite latitude `[-90.0, 90.0]` |
-| `coord_type` | `string` | Optional, default `"wgs84"` | Input CRS: `"wgs84"`, `"gcj02"`, or `"bd09"` |
+| `coord_type` | `string` | Optional, default `"wgs84"` | Input CRS: `"wgs84"`, `"cgcs2000"`, `"gcj02"`, or `"bd09"` |
 | `allow_snap` | `bool` | Optional, default `true` | Enable coastline/island snapping; set `false` for strict containment |
 | `snap_threshold_meters` | `number` | Optional, default `50000.0` | Maximum snap radius in meters, range `(0, 100000]` |
 | `lang` | `string \| null` | Optional, default `null` | Target language code (e.g., `"zh"`, `"zh-hk"`, `"en"`, `"ja"`, `"fr"`) |
@@ -153,11 +157,11 @@ All JSON endpoints share the envelope `{"code": <i32>, "message": "<string>", "d
 | --- | --- | --- |
 | `stable_id` | `string \| null` | Deepest matched entity identity (`null` on `disputed_area` / `no_match`) |
 | `match_type` | `string` | `"exact"` \| `"nearest_snap"` \| `"disputed_area"` \| `"no_match"` |
-| `resolved_level` | `integer \| null` | Matched depth `0` (`adm0`) .. `4` (`adm4`), or `null` when unmatched |
+| `resolved_level` | `integer \| null` | Matched depth `0` (`adm0`) .. `5` (`adm5`), or `null` when unmatched |
 | `formatted_address` | `string` | Full hierarchy address localized for requested `lang` |
 | `formatted_address_en` | `string` | Standardized English hierarchy string |
 | `adm0` | `AdminUnit` | Country/territory unit (always present; `adm0.code == "ZZ"` when unmatched) |
-| `adm1` .. `adm4` | `AdminUnit` | Level 1–4 units (omitted when absent) |
+| `adm1` .. `adm5` | `AdminUnit` | Level 1–5 units (omitted when absent) |
 | `hierarchy_codes` | `string[]` | Ordered `code` list from `adm0` to deepest matched level (`[]` when unmatched) |
 | `display_names` | `object` | Localized names map: `{"adm0": {"name": "...", "language": "..."}, ...}` |
 | `snap_distance_meters` | `number` | Geodesic snap/reference distance in meters (only on `nearest_snap` / `disputed_area`) |
@@ -230,7 +234,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/batch_resolve \
 
 #### 5) `GET /api/v1/boundary` — Boundary Lookup & Streaming Export
 
-- **Input Parameters (Query String; 14 supported keys, unknown keys fail with `1001`)**:
+- **Input Parameters (Query String; 17 supported keys, unknown keys fail with `1001`)**:
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -239,16 +243,18 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/batch_resolve \
 | `code_scheme` | `string` | Code scheme identifier (e.g., `gb2260`, `wof`, `synthetic`) |
 | `code` | `string` | Administrative code |
 | `name` | `string` | Full or suffix-trimmed name (`zh`/`en`/`local`, case-insensitive) |
-| `adm1` / `adm2` / `adm3` / `adm4` | `string` | Hierarchy name/code disambiguation filters |
+| `adm1` / `adm2` / `adm3` / `adm4` / `adm5` | `string` | Hierarchy name/code disambiguation filters |
 | `bbox` | `string` | Comma-separated `min_lon,min_lat,max_lon,max_lat` (`min_lon <= max_lon`) |
-| `zoom` | `number` | Map zoom level for automatic LOD routing (`<4`→`L0`, `4..8`→`L1`, `8..12`→`L2`, `>=12`→`L3`) |
+| `coord_type` | `string` | Input CRS of `bbox` filter: `"wgs84"` (default), `"gcj02"`, or `"bd09"` |
+| `output_coord_type` | `string` | Output geometry CRS: `"wgs84"` (default), `"cgcs2000"`, `"gcj02"`, or `"bd09"` |
+| `zoom` | `number` | Map zoom routing (`<4`→`L0`, `4..8`→`L1`, `8..12`→`L2`, `>=12`→`L3` + extensions; `12..15` auto-caps `max_level=4` when ADM5 extensions are loaded, `>=15` unlocks `ADM5`) |
 | `lod` | `integer` | Explicit LOD tier `0..=3` (overrides `zoom`) |
-| `max_level` | `integer` | Maximum administrative depth filter `0..=4` |
+| `max_level` | `integer` | Maximum administrative depth filter `0..=5` |
 | `format` | `string` | `"geojson"` (default) or `"compact"` |
 
 - **Response Headers**: `Content-Type` (`application/geo+json` or `application/json`), `Content-Disposition`, `X-TerraBound-Feature-Count: <N>`.
 - **Output Body**:
-  - `format=geojson` (default): Streaming RFC 7946 `FeatureCollection`: `{"type": "FeatureCollection", "numberReturned": <N>, "features": [...]}`; each `Feature` contains `id` (`stable_id`), `bbox` (`[f64; 4]`), `geometry`, and all 16 `properties` fields (`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`, `adm2`, `adm3`, `adm4`, `centroid`).
+  - `format=geojson` (default): Streaming RFC 7946 `FeatureCollection`: `{"type": "FeatureCollection", "numberReturned": <N>, "features": [...]}`; each `Feature` contains `id` (`stable_id`), `bbox` (`[f64; 4]`), `geometry`, and feature `properties` (`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`, `adm2`, `adm3`, `adm4`, optional `adm5`, `centroid`).
   - `format=compact`: `{"code": 0, "message": "success", "data": {"count": <N>, "items": [{"stable_id", "code", "code_scheme", "level", "name": {"zh", "en", "local"?}, "bbox": [f64; 4]}, ...]}}` (zero geometry decoding).
 
 ```bash
@@ -259,6 +265,20 @@ curl -s -D - "http://127.0.0.1:8080/api/v1/boundary?stable_id=sample_district"
 curl -s "http://127.0.0.1:8080/api/v1/boundary?bbox=-0.5,-0.5,1.5,1.5&zoom=10&format=compact"
 # => {"code":0,"message":"success","data":{"count":1,"items":[{"stable_id":"sample_district","code":"XX-01-01","code_scheme":"synthetic","level":3,"name":{"zh":"样本区","en":"Sample District","local":"Sample District"},"bbox":[0.0,0.0,1.0,1.0]}]}}
 ```
+
+#### 6) `POST /api/v1/convert` — Coordinate System Conversion
+
+- **Headers**: `Content-Type: application/json` (max body size `256 KiB`)
+- **Input Parameters (JSON Body)**:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `longitude` | `number` | **Required** | Finite longitude `[-180.0, 180.0]` |
+| `latitude` | `number` | **Required** | Finite latitude `[-90.0, 90.0]` |
+| `from` | `string` | **Required** | Source CRS: `"wgs84"`, `"cgcs2000"`, `"gcj02"`, or `"bd09"` |
+| `to` | `string` | **Required** | Target CRS: `"wgs84"`, `"cgcs2000"`, `"gcj02"`, or `"bd09"` |
+
+- **Output (`data`)**: `{"longitude": <f64>, "latitude": <f64>, "coord_type": "<to>", "epsg": <4326 | 4490 | null>}` (`epsg` is `4326` for `wgs84`, `4490` for `cgcs2000`, and `null` for `gcj02`/`bd09`).
 
 ### 3.3 Response Envelope, Streaming Consumption & Error Codes
 
@@ -285,12 +305,13 @@ JSON endpoints return `{"code": <i32>, "message": "<string>", "data": <object?>}
 Header: [`crates/terrabound-ffi/include/terrabound.h`](https://github.com/TerraGroups/TerraBound/blob/main/crates/terrabound-ffi/include/terrabound.h)
 
 1. **ABI Handshake**: Check `tb_abi_version() == TB_ABI_VERSION` (`1`) before opening handles.
-2. **Engine Handles**:
+2. **Engine Handles & Runtime Extensions**:
    - `tb_engine_open_in_memory(path)`: Eager in-memory loader for GeoJSON / `.fgb`.
    - `tb_engine_open_mmap(path)`: On-demand memory-mapped loader for validated `.fgb` files.
-   - `tb_engine_open_in_memory_release(manifest)` / `tb_engine_open_mmap_release(manifest)`: Verifies `release.json` digests and loads bundled dictionaries.
+   - `tb_engine_open_in_memory_release(manifest)` / `tb_engine_open_mmap_release(manifest)`: Verifies `release.json` digests, loads bundled dictionaries, and auto-attaches bundled `extensions`.
+   - `tb_engine_attach_extension(engine, path)` / `tb_engine_attach_extension_dir(engine, dir)` / `tb_engine_load_i18n_dir(engine, dir)`: Dynamically attach ADM4–ADM5 shards and merge extra `i18n` directories before running concurrent queries.
 3. **Point Resolution (`tb_resolve_json`)**: Length-negotiated caller buffer—probe with `output = NULL, capacity = 0` to obtain `required` (including trailing NUL), allocate `required` bytes, and call again (`0` = success, `1` = buffer too small, negative = invalid pointer/coordinate/options).
-4. **Boundary Lookup (`tb_boundary_json`)**: Accepts all `BoundaryQuery` fields (`stable_id`, `adm0`, `code_scheme`, `code`, `name`, `adm1..adm4`, `bbox`, `max_level`), allocates the complete GeoJSON `FeatureCollection` synchronously, and requires `tb_json_free` once consumed. **Low-Memory Devices**: Avoid `NULL`/`{}` exports on large datasets; narrow queries with `stable_id`, `code`, `bbox`, or `max_level` and cap `mmap` cache via `tb_engine_set_cache_budget_bytes`.
+4. **Boundary Lookup (`tb_boundary_json`)**: Accepts all `BoundaryQuery` fields (`stable_id`, `adm0`, `code_scheme`, `code`, `name`, `adm1..adm5`, `bbox`, `max_level`, `coord_type`, `output_coord_type`), allocates the complete GeoJSON `FeatureCollection` synchronously, and requires `tb_json_free` once consumed. **Low-Memory Devices**: Avoid `NULL`/`{}` exports on large datasets; narrow queries with `stable_id`, `code`, `bbox`, or `max_level` and cap shared `mmap`/extension cache via `tb_engine_set_cache_budget_bytes`.
 5. **Thread Safety & Lifetime**: A single `tb_engine_t*` supports concurrent read-only queries across threads using distinct output buffers/result slots; call `tb_engine_close` after all queries finish.
 
 ---
@@ -299,7 +320,7 @@ Header: [`crates/terrabound-ffi/include/terrabound.h`](https://github.com/TerraG
 
 ### 5.1 Immutable Releases (`release.json`) & Data Provenance
 
-`tools/build/release.py pack` bundles binaries, `.fgb` datasets, optional `i18n` packs, and `provenance.json` (recording `id`, `version`, `acquired_from`, `sha256`, `crs`, `coverage`, and license files per upstream source) into a new immutable directory with a content-addressed `release_id`. `open_release` verifies target triple, engine/schema versions, and every file's SHA-256 before serving.
+`tools/build/release.py pack` bundles binaries, `.fgb` datasets, optional `--extension` `.fgb` shards (+ `.tbidx` sidecars under `data/extensions/`, declared in `"extensions"`), optional `i18n` packs, and `provenance.json` (recording `id`, `version`, `acquired_from`, `sha256`, `crs`, `coverage`, and license files per upstream source) into a new immutable directory with a content-addressed `release_id`. `open_release` verifies target triple, engine/schema versions, and every file's SHA-256 before serving.
 
 ### 5.2 Safe Rollout & Rollback Procedure
 
@@ -333,19 +354,22 @@ Default per-process budgets (`crates/terrabound-server/src/main.rs`):
 | `--lod-dir <DIR>` | None | Serve progressive `boundaries_l0.fgb`..`boundaries.fgb` tiers; requires `boundaries.fgb` unless `--data`/`--release` or `--allow-degraded-lod` is passed |
 | `--allow-degraded-lod` | `false` | Explicitly allow point resolution to fall back to `l2`/`l1`/`l0` when `boundaries.fgb` is absent in `--lod-dir` |
 | `--mode <in-memory\|mmap>` | `in-memory` | Engine execution mode (`mmap` requires compiled `.fgb`) |
-| `--cache-mb <MiB>` | `64` | Weighted LRU geometry cache budget in MiB for `mmap` mode (`0` disables caching) |
-| `--i18n <DIR>` | None | Directory containing `manifest.json` and `<lang>.json` packs to load onto the primary engine |
+| `--cache-mb <MiB>` | `64` | Shared weighted LRU geometry cache budget in MiB across `mmap` primary and extensions (`0` disables caching) |
+| `--i18n <DIR>` | None | Language pack directory (`manifest.json` + `<lang>.json`); repeatable and merged transactionally |
+| `--extension <PATH>` | None | Attach a read-only ADM4–ADM5 extension `.fgb` shard (auto-loads sibling `.tbidx`); repeatable (Last-Wins) |
+| `--extension-dir <DIR>` | None | Discover and attach all `.fgb` extension shards in `<DIR>` (respects `extensions.json`) |
 | `--cors` | `false` | Enable permissive CORS headers for browser map clients |
 | `-H, --host <ADDR>` | `127.0.0.1` | Bind IP address |
 | `-p, --port <PORT>` | `8080` | Bind TCP port |
 
 ### 6.2 `terrabound-cli` Subcommands & Flags
 
-All subcommands share dataset flags: `-d/--data <PATH>`, `--release <MANIFEST>`, `--mode <in-memory|mmap>`, `--cache-mb <MiB>`, `--i18n <DIR>`.
+All subcommands share dataset flags: `-d/--data <PATH>`, `--release <MANIFEST>`, `--mode <in-memory|mmap>`, `--cache-mb <MiB>`, repeatable `--i18n <DIR>`, repeatable `--extension <PATH>`, `--extension-dir <DIR>`.
 
 | Subcommand | Specific Flags |
 | --- | --- |
-| `resolve` | `--lon <F64>` (required), `--lat <F64>` (required), `--coord <wgs84\|gcj02\|bd09>` (`wgs84`), `--snap <true\|false>` (`true`), `--snap-threshold <METERS>` (`50000`), `--lang <LOCALE>`, `--json` |
-| `boundary` | `--stable-id <ID>`, `--adm0 <ISO2>`, `--code-scheme <SCHEME>`, `--code <CODE>`, `--name <NAME>`, `--adm1 <STR>`, `--adm2 <STR>`, `--adm3 <STR>`, `--adm4 <STR>`, `--bbox <MIN_LON,MIN_LAT,MAX_LON,MAX_LAT>`, `--max-level <0..4>`, `--geojson`, `--geom-only`, `-o/--output <PATH>` |
-| `info` | Prints source path, engine mode, polygon count, loaded languages, bounding box, and open duration |
+| `resolve` | `--lon <F64>` (required), `--lat <F64>` (required), `--coord <wgs84\|cgcs2000\|gcj02\|bd09>` (`wgs84`), `--snap <true\|false>` (`true`), `--snap-threshold <METERS>` (`50000`), `--lang <LOCALE>`, `--json` |
+| `boundary` | `--stable-id <ID>`, `--adm0 <ISO2>`, `--code-scheme <SCHEME>`, `--code <CODE>`, `--name <NAME>`, `--adm1`..`--adm5 <STR>`, `--bbox <MIN_LON,MIN_LAT,MAX_LON,MAX_LAT>`, `--max-level <0..5>`, `--coord <wgs84\|cgcs2000\|gcj02\|bd09>` (`wgs84`), `--output-coord <wgs84\|cgcs2000\|gcj02\|bd09>` (`wgs84`), `--geojson`, `--geom-only`, `-o/--output <PATH>` |
+| `convert` | `--lon <F64>` (required), `--lat <F64>` (required), `--from <wgs84\|cgcs2000\|gcj02\|bd09>` (required), `--to <wgs84\|cgcs2000\|gcj02\|bd09>` (required), `--json` (dataset flags not required) |
+| `info` | Prints source path, engine mode, polygon count, attached extension shard/feature summary, loaded languages, bounding box, and open duration |
 | `bench` | `-i/--iterations <N>` (default `5000`, must be `>= 1`); prints QPS and Avg/P50/P90/P99 latencies |

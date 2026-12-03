@@ -4,7 +4,7 @@ description: "Schema 1 GeoJSON 字段定义、FlatGeobuf 编码、HTTP 接口、
 weight: 10
 ---
 
-本文档定义 TerraBound 1.0.0 的数据格式（Schema 1）、空间判定与结果契约、HTTP API 输入输出参数表、C ABI（ABI 1）及部署运维规范。
+本文档定义 TerraBound 1.1.0 的数据格式（Schema 1）、空间判定与结果契约、HTTP API 输入输出参数表、C ABI（ABI 1）及部署运维规范。
 
 ---
 
@@ -20,8 +20,8 @@ weight: 10
 | `stable_id` | `string` | 实体全局唯一标识，非空，最多 512 UTF-8 字节 |
 | `source_id` | `string` | 上游来源标识，非空，最多 512 UTF-8 字节 |
 | `adm0` | `AdminUnit` | 必填；`code` 为 2 位大写 ISO 3166-1 alpha-2（国家/地区） |
-| `adm1` / `adm2` / `adm3` / `adm4` | `AdminUnit \| null` | 国际标准化 5 层结构定义（ADM1=省/州，ADM2=地级市/macrocounty，ADM3=区县/county，ADM4=乡镇/街道；标准 WOF 构建最深至 `adm3`，可通过 `layers.township` 自定义导入并加载 `adm4`，用法与风险见 [ETL 与边界构建文档](../../data-pipelines/etl-boundaries/)） |
-| `code` / `level` | `string / u8` | 可选派生字段；若提供则必须与主层级一致（`0..=4`） |
+| `adm1` / `adm2` / `adm3` / `adm4` / `adm5` | `AdminUnit \| null` | 国际标准化 6 层结构定义（ADM1=省/州，ADM2=地级市/macrocounty，ADM3=区县/county，ADM4=乡镇/街道，ADM5=村/社区；标准 WOF 构建最深至 `adm3`，可通过 [运行期 ADM4–ADM5 扩展切片](../../engine/extensions-adm4-adm5/) 或 `layers.township` 接入区域级 `adm4`–`adm5`） |
+| `code` / `level` | `string / u8` | 可选派生字段；若提供则必须与主层级一致（`0..=5`） |
 
 `AdminUnit` 结构：
 - `stable_id`：该行政单元的唯一标识，同时用作多语言词典键。
@@ -45,8 +45,8 @@ weight: 10
 
 ### 2.1 判定优先级与业务决策规则
 
-1. **`exact`（精确命中）**：点位于多边形内部或边界容差内（排除内孔洞），优先返回真实层级最深（`adm4 > adm3 > adm2 > adm1 > adm0`）的实体；同层级按 `stable_id` 字典序裁决。
-2. **`nearest_snap`（动态边界吸附）**：当未精确命中且 `allow_snap = true`（默认开启）时，在 `snap_threshold_meters`（默认 `50,000` 米，上限 `100,000` 米）内搜索测地线距离最近的多边形边（含孔洞边），返回 `snap_distance_meters`。**业务建议**：海岸/岛屿 GPS 漂移容错可保留吸附并结合 `snap_distance_meters` 设定业务阈值；若需严格判定坐标是否落在行政面内，必须显式传 `allow_snap = false`。
+1. **`exact`（精确命中）**：点位于多边形内部或边界容差内（排除内孔洞）。第一阶段先检查所有空间相交的扩展分片与主库，优先返回真实层级最深（`adm5 > adm4 > adm3 > adm2 > adm1 > adm0`）的实体；同层级交叉采用 **Last-Wins（后挂载覆盖前者）**，余下平局按 `stable_id` 字典序裁决。
+2. **`nearest_snap`（动态边界吸附）**：仅在第一阶段全部图层均未 `exact` 命中且 `allow_snap = true`（默认开启）时触发，在 `snap_threshold_meters`（默认 `50,000` 米，上限 `100,000` 米）内跨全层搜索测地线距离最近的多边形边（含孔洞边），返回 `snap_distance_meters`。**业务建议**：海岸/岛屿 GPS 漂移容错可保留吸附并结合 `snap_distance_meters` 设定业务阈值；若需严格判定坐标是否落在行政面内，必须显式传 `allow_snap = false`。
 3. **`disputed_area`（严格模式下的跨界微缝隙 / 争议地区提示）**：当显式指定严格精确模式（`allow_snap = false`）且点位未落入任何多边形内部，但落入两个不同国家（`adm0.code`）交界处因底图缝合或碎屑剔除留下的窄微缝隙（两侧多边形测地线距离均 `<= 2,000` 米）时返回：
    - `match_type = "disputed_area"`，`stable_id = null`，`resolved_level = null`，`hierarchy_codes = []`，`adm0.code = "ZZ"`（名称 `"争议地区"` / `"Disputed Area"`）
    - `formatted_address = "<最近参考政区全称>附近，争议地区"`（优先引用本国权威自定义图层一侧政区名，例如 `"中国西藏自治区山南市错那市附近，争议地区"`；英文为 `"Near <Address>, Disputed Area"`），并附带至参考政区边界的距离 `snap_distance_meters`。
@@ -60,8 +60,8 @@ weight: 10
 `BoundaryQuery` 支持以下过滤字段（至少提供一个非空白条件；C ABI / Python SDK 传 `NULL`/`None`/`{}` 或 HTTP 不带过滤参数时表示导出当前档位全部要素）：
 - **精确唯一取回（推荐）**：直接使用点查询返回的 `stable_id` 构造 `{"stable_id": "<id>"}`（或 `?stable_id=<id>`），$O(1)$ 唯一命中原实体。
 - **按行政代码取回**：组合 `adm0`、`code_scheme` 与 `code`（如 `{"adm0": "FR", "code_scheme": "synthetic", "code": "test-1"}`）。不同国家存在相同数字代码时，省略 `adm0` 会返回全部匹配国实体。
-- **按名称搜索与消歧**：`name` 支持中/英/本地全称、大小写无关匹配及常见后缀简称（如 `"南山区"` / `"南山"`、`"Nanshan District"` / `"Nanshan"`）。同名或重名时返回**全部匹配候选**（按 `stable_id` 字典序稳定排列），可通过 `adm0`、`adm1`、`adm2`、`adm3`、`adm4` 进一步消歧。
-- **空间与层级筛选**：`bbox`（`[min_lon, min_lat, max_lon, max_lat]`）执行 **R-Tree 包围盒相交筛选**（返回包围盒与视口相交的完整多边形，**不对几何做矩形裁剪**）；`max_level`（`0..=4`）限制返回的最大行政深度。
+- **按名称搜索与消歧**：`name` 支持中/英/本地全称、大小写无关匹配及常见后缀简称（如 `"南山区"` / `"南山"`、`"粤海街道"` / `"粤海"`、`"海珠社区居委会"` / `"海珠"`、`"Nanshan District"` / `"Nanshan"`）。同名或重名时返回**全部匹配候选**（按 `stable_id` 字典序稳定排列），可通过 `adm0`、`adm1`、`adm2`、`adm3`、`adm4`、`adm5` 进一步消歧。
+- **空间与层级筛选**：`bbox`（`[min_lon, min_lat, max_lon, max_lat]`）执行 **R-Tree 包围盒相交筛选**（返回包围盒与视口相交的完整多边形，**不对几何做矩形裁剪**），并自动抑制已被更深扩展分片覆盖的 `ADM3`/`ADM4` 父级轮廓；`max_level`（`0..=5`）限制返回的最大行政深度。
 
 ### 2.3 多语言回退语义
 
@@ -79,7 +79,8 @@ weight: 10
 | `GET /api/v1/info` | 返回引擎模式、`primary_source`、空间范围、已加载语言、已加载 LOD 档位及 `mmap_stats` 缓存统计 |
 | `POST /api/v1/resolve` | 单点坐标解析（始终使用主引擎） |
 | `POST /api/v1/batch_resolve` | 批量坐标解析（每次 1～1,000 点，单点错误按项内联返回，不中断整批） |
-| `GET /api/v1/boundary` | 按 `stable_id`、`code`、`name`、`adm0..adm4`、`bbox`、`zoom`、`lod`、`max_level` 筛选并流式导出 GeoJSON（或 `?format=compact`） |
+| `POST /api/v1/convert` | 在 `wgs84`、`cgcs2000`、`gcj02`、`bd09` 之间转换经纬度坐标 |
+| `GET /api/v1/boundary` | 按 `stable_id`、`code`、`name`、`adm0..adm5`、`bbox`、`zoom`、`lod`、`max_level` 筛选并流式导出 GeoJSON（或 `?format=compact`） |
 
 ### 3.1 主库与多级 LOD（`L0`–`L3`）关系
 
@@ -87,8 +88,8 @@ weight: 10
 | --- | --- | --- | --- | --- |
 | `L0` | `boundaries_l0.fgb` | `zoom < 4` | 国家轮廓（`max_level=0`，容差 `0.05°`） | 全球/洲际地图概览渲染 |
 | `L1` | `boundaries_l1.fgb` | `4 <= zoom < 8` | ADM1 省/州轮廓（`max_level=1`，容差 `0.01°`） | 国家级/省级地图渲染 |
-| `L2` | `boundaries_l2.fgb` | `8 <= zoom < 12` | 简化全量轮廓（`max_level=None`，容差 `0.001°`；标准 WOF/覆盖层构建最深至 `adm3`） | 城市/区县中比例尺渲染 |
-| `L3` | `boundaries.fgb` | `zoom >= 12` | 原精度全量轮廓（`max_level=None`，容差 `0.0°`；标准 WOF/覆盖层构建最深至 `adm3`） | **点查询主库** + 高比例尺原精度边界 |
+| `L2` | `boundaries_l2.fgb` | `8 <= zoom < 12` | 简化全量轮廓（`max_level=None`，容差 `0.001°`；标准 WOF/扩展构建最深至 `adm3`） | 城市/区县中比例尺渲染 |
+| `L3` | `boundaries.fgb` | `zoom >= 12` | 原精度全量轮廓（`max_level=None`，容差 `0.0°`；标准 WOF/扩展构建最深至 `adm3`） | **点查询主库** + 高比例尺原精度边界 |
 
 - **原精度主库保证**：`/api/v1/resolve` 与 `/api/v1/batch_resolve` 始终使用主引擎（`primary`）。当仅传入 `--lod-dir <DIR>` 而未显式指定 `--data` / `--release` 时，目录中**必须存在原精度 `boundaries.fgb`**，否则服务端拒绝启动；若确需在仅有简化档位的受限环境中运行，须显式传入 `--allow-degraded-lod`，此时 `GET /api/v1/info` 的 `primary_source` 字段会明确标识实际降级档位（如 `"l2"`），正常情况下为 `"l3"` 或 `"explicit"`。
 - **磁盘单文件与内存单实例共用（`boundaries.fgb`）**：`boundaries.fgb` 即为 `0.0°` 无损全层级 `.fgb`，与单独执行 `--output <file.fgb>` 生成的主库完全等价，**无需在磁盘上额外保存第二份主库 `.fgb`**；`MultiLodEngine` 在进程内通过 `Arc` 让 `primary` 与 `levels[L3]` 共用同一个引擎实例（共享同一份 `mmap` 映射与 LRU 缓存），CLI、C/Python SDK 及打包脚本亦可直接指定 `boundaries.fgb`。
@@ -125,11 +126,14 @@ weight: 10
 | --- | --- | --- |
 | `version` | `string` | 服务端版本号 |
 | `mode` | `string` | `"in_memory"` 或 `"mmap"` |
+| `crs` | `string \| null` | 主数据集坐标系标识（如 `"EPSG:4326"` 或 `"EPSG:4490"`） |
+| `coord_type` | `string` | 主数据集规范坐标类型（如 `"wgs84"`、`"cgcs2000"`） |
 | `primary_source` | `string` | 主引擎来源标识 |
-| `feature_count` | `integer` | 主引擎行政面数量 |
-| `bounds` | `number[4] \| null` | 数据集外包矩形 `[min_lon, min_lat, max_lon, max_lat]` |
+| `feature_count` | `integer` | 主引擎行政面数量（仅统计主库，不含扩展分片要素） |
+| `bounds` | `number[4] \| null` | 联合外包矩形 `[min_lon, min_lat, max_lon, max_lat]`（主库与已挂载扩展的并集） |
 | `loaded_languages` | `string[]` | 已加载多语言词典代码列表（如 `["en","ja","zh"]`） |
 | `loaded_lods` | `string[]` | 已挂载 LOD 档位（如 `["l0","l1","l2","l3"]`） |
+| `extensions` | `ExtensionLayerInfo[]` | 已挂载的 ADM4–ADM5 扩展分片列表（含 `id`、`path`、`features`、`min_level`、`max_level`、`adm0`、`adm1`、`bounds`、`has_sidecar_index`） |
 | `mmap_stats` | `object \| null` | `in_memory` 模式为 `null`；`mmap` 模式返回 `{"features", "geometry_decodes", "cache_entries", "cache_weight_bytes", "cache_budget_bytes"}` |
 | `uptime_seconds` | `integer` | 进程运行时长（秒） |
 
@@ -142,7 +146,7 @@ weight: 10
 | --- | --- | --- | --- |
 | `longitude` | `number` | **必填** | 经度，须为有限浮点数 `[-180.0, 180.0]` |
 | `latitude` | `number` | **必填** | 纬度，须为有限浮点数 `[-90.0, 90.0]` |
-| `coord_type` | `string` | 可选，默认 `"wgs84"` | 输入坐标系：`"wgs84"`、`"gcj02"`、`"bd09"` |
+| `coord_type` | `string` | 可选，默认 `"wgs84"` | 输入坐标系：`"wgs84"`、`"cgcs2000"`、`"gcj02"`、`"bd09"` |
 | `allow_snap` | `bool` | 可选，默认 `true` | 近海/岛屿是否吸附；严格判定面内命中请传 `false` |
 | `snap_threshold_meters` | `number` | 可选，默认 `50000.0` | 最大吸附距离（米），有效范围 `(0, 100000]` |
 | `lang` | `string \| null` | 可选，默认 `null` | 目标语言代码（如 `"zh"`、`"zh-hk"`、`"en"`、`"ja"`、`"fr"`） |
@@ -153,11 +157,11 @@ weight: 10
 | --- | --- | --- |
 | `stable_id` | `string \| null` | 命中最深层实体唯一标识（`disputed_area` / `no_match` 时为 `null`） |
 | `match_type` | `string` | `"exact"` \| `"nearest_snap"` \| `"disputed_area"` \| `"no_match"` |
-| `resolved_level` | `integer \| null` | 命中层级：`0` (`adm0`) .. `4` (`adm4`)；未命中时为 `null` |
+| `resolved_level` | `integer \| null` | 命中层级：`0` (`adm0`) .. `5` (`adm5`)；未命中时为 `null` |
 | `formatted_address` | `string` | 按目标 `lang` 格式化的完整行政地址 |
 | `formatted_address_en` | `string` | 英文完整地址 |
 | `adm0` | `AdminUnit` | 国家/地区结构（必存在；未命中/争议区 `adm0.code == "ZZ"`） |
-| `adm1` .. `adm4` | `AdminUnit` | 省、市、区县、街镇结构（无对应层级时省略字段） |
+| `adm1` .. `adm5` | `AdminUnit` | 省、市、区县、街镇、村居结构（无对应层级时省略字段） |
 | `hierarchy_codes` | `string[]` | 从 `adm0` 到最深层的 `code` 链路；未命中时为 `[]` |
 | `display_names` | `object` | 各层级译名及实际生效语种：`{"adm0": {"name": "...", "language": "..."}, ...}` |
 | `snap_distance_meters` | `number` | 吸附/参考边界测地线距离（仅 `nearest_snap` / `disputed_area` 返回） |
@@ -230,7 +234,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/batch_resolve \
 
 #### 5) `GET /api/v1/boundary` —— 行政边界检索与流式导出
 
-- **输入参数（Query String，共 14 个支持参数；传未知参数返回 `1001`）**：
+- **输入参数（Query String，共 17 个支持参数；传未知参数返回 `1001`）**：
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
@@ -239,16 +243,18 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/batch_resolve \
 | `code_scheme` | `string` | 代码体系标识（如 `gb2260`、`wof`、`synthetic`） |
 | `code` | `string` | 行政编码 |
 | `name` | `string` | 中/英/本地名或常见后缀简称（大小写无关） |
-| `adm1` / `adm2` / `adm3` / `adm4` | `string` | 上级/本级名称或代码消歧条件 |
+| `adm1` / `adm2` / `adm3` / `adm4` / `adm5` | `string` | 上级/本级名称或代码消歧条件 |
 | `bbox` | `string` | 视口包围盒 `min_lon,min_lat,max_lon,max_lat`（逗号分隔 4 个有限值，`min_lon <= max_lon`） |
-| `zoom` | `number` | 地图缩放级别，自动映射 LOD（`<4`→`L0`、`4..8`→`L1`、`8..12`→`L2`、`>=12`→`L3`） |
+| `coord_type` | `string` | `bbox` 筛选条件的输入坐标系：`"wgs84"`（默认）、`"gcj02"` 或 `"bd09"` |
+| `output_coord_type` | `string` | 输出几何的目标坐标系：`"wgs84"`（默认）、`"cgcs2000"`、`"gcj02"` 或 `"bd09"` |
+| `zoom` | `number` | 地图缩放级别映射（`<4`→`L0`、`4..8`→`L1`、`8..12`→`L2`、`>=12`→`L3` + 扩展；挂载 `ADM5` 扩展时 `12..15` 自动限制 `max_level=4`，`>=15` 解锁 `ADM5`） |
 | `lod` | `integer` | 显式指定 LOD 档位 `0..=3`（优先于 `zoom`） |
-| `max_level` | `integer` | 最大行政深度限制：`0..=4` |
+| `max_level` | `integer` | 最大行政深度限制：`0..=5` |
 | `format` | `string` | 输出格式：`"geojson"`（默认）或 `"compact"` |
 
 - **响应头**：包含 `Content-Type`（`application/geo+json` 或 `application/json`）、`Content-Disposition` 与 `X-TerraBound-Feature-Count: <N>`。
 - **返回参数**：
-  - `format=geojson`（默认）：流式返回 RFC 7946 `FeatureCollection`：`{"type": "FeatureCollection", "numberReturned": <N>, "features": [...]}`；每个 `Feature` 含 `id` (`stable_id`)、`bbox` (`[f64; 4]`)、`geometry` 与 16 个 `properties` 字段（`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`, `adm2`, `adm3`, `adm4`, `centroid`）。
+  - `format=geojson`（默认）：流式返回 RFC 7946 `FeatureCollection`：`{"type": "FeatureCollection", "numberReturned": <N>, "features": [...]}`；每个 `Feature` 含 `id` (`stable_id`)、`bbox` (`[f64; 4]`)、`geometry` 与要素 `properties` 字段（`schema_version`, `id`, `stable_id`, `source_id`, `code`, `name`, `name_en`, `level`, `formatted_address`, `formatted_address_en`, `adm0`, `adm1`, `adm2`, `adm3`, `adm4`, 可选 `adm5`, `centroid`）。
   - `format=compact`：返回 `{"code": 0, "message": "success", "data": {"count": <N>, "items": [{"stable_id", "code", "code_scheme", "level", "name": {"zh", "en", "local"?}, "bbox": [f64; 4]}, ...]}}`（零几何解码，适合仅获取列表与范围）。
 
 ```bash
@@ -259,6 +265,20 @@ curl -s -D - "http://127.0.0.1:8080/api/v1/boundary?stable_id=sample_district"
 curl -s "http://127.0.0.1:8080/api/v1/boundary?bbox=-0.5,-0.5,1.5,1.5&zoom=10&format=compact"
 # => {"code":0,"message":"success","data":{"count":1,"items":[{"stable_id":"sample_district","code":"XX-01-01","code_scheme":"synthetic","level":3,"name":{"zh":"样本区","en":"Sample District","local":"Sample District"},"bbox":[0.0,0.0,1.0,1.0]}]}}
 ```
+
+#### 6) `POST /api/v1/convert` —— 坐标系转换
+
+- **请求头**：`Content-Type: application/json`（请求体上限 `256 KiB`）
+- **输入参数（JSON Body）**：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `longitude` | `number` | **必填** | 经度，有限浮点数 `[-180.0, 180.0]` |
+| `latitude` | `number` | **必填** | 纬度，有限浮点数 `[-90.0, 90.0]` |
+| `from` | `string` | **必填** | 源坐标系：`"wgs84"`、`"cgcs2000"`、`"gcj02"` 或 `"bd09"` |
+| `to` | `string` | **必填** | 目标坐标系：`"wgs84"`、`"cgcs2000"`、`"gcj02"` 或 `"bd09"` |
+
+- **返回参数（`data`）**：`{"longitude": <f64>, "latitude": <f64>, "coord_type": "<to>", "epsg": <4326 | 4490 | null>}`（`wgs84` 返回 `4326`，`cgcs2000` 返回 `4490`，`gcj02`/`bd09` 返回 `null`）。
 
 ### 3.3 响应格式、流消费注意事项与错误码
 
@@ -285,12 +305,13 @@ JSON 接口统一返回 `{"code": <i32>, "message": "<string>", "data": <object?
 头文件：[`crates/terrabound-ffi/include/terrabound.h`](https://github.com/TerraGroups/TerraBound/blob/main/crates/terrabound-ffi/include/terrabound.h)
 
 1. **版本握手**：调用任何函数前检查 `tb_abi_version() == TB_ABI_VERSION`（当前为 `1`）。
-2. **打开引擎**：
+2. **打开引擎与挂载运行期扩展**：
    - `tb_engine_open_in_memory(path)`：全内存加载 GeoJSON / `.fgb`。
    - `tb_engine_open_mmap(path)`：内存映射按需加载已校验的 `.fgb`（推荐用于大数据集）。
-   - `tb_engine_open_in_memory_release(manifest)` / `tb_engine_open_mmap_release(manifest)`：校验 `release.json` 完整性并加载随包词典。
+   - `tb_engine_open_in_memory_release(manifest)` / `tb_engine_open_mmap_release(manifest)`：校验 `release.json` 完整性、加载随包词典并自动挂载 `"extensions"` 声明的分片。
+   - `tb_engine_attach_extension(engine, path)` / `tb_engine_attach_extension_dir(engine, dir)` / `tb_engine_load_i18n_dir(engine, dir)`：在并发查询前动态挂载 ADM4–ADM5 扩展切片与多路 `i18n` 目录。
 3. **坐标查询（`tb_resolve_json`）**：采用长度协商机制——首次传 `output = NULL, capacity = 0` 获取 `required`（含结尾 `\0`），分配缓冲后再次调用；返回 `1` 表示缓冲不足，返回 `0` 表示成功，返回负值表示参数/坐标/序列化错误。
-4. **边界查询（`tb_boundary_json`）**：支持 `BoundaryQuery` 全部筛选字段（`stable_id`、`adm0`、`code_scheme`、`code`、`name`、`adm1..adm4`、`bbox`、`max_level`）。单次同步返回所选区域的完整原精度 GeoJSON（由 SDK 分配完整连续内存），使用完毕后必须调用 `tb_json_free` 释放。**低内存设备注意**：避免传入 `NULL`/`{}` 导出全库，应按 `stable_id`、`code` 或小范围 `bbox` 缩小查询范围，并通过 `tb_engine_set_cache_budget_bytes` 约束 `mmap` 几何缓存预算。
+4. **边界查询（`tb_boundary_json`）**：支持 `BoundaryQuery` 全部筛选字段（`stable_id`、`adm0`、`code_scheme`、`code`、`name`、`adm1..adm5`、`bbox`、`max_level`、`coord_type`、`output_coord_type`）。单次同步返回所选区域的完整原精度 GeoJSON（由 SDK 分配完整连续内存），使用完毕后必须调用 `tb_json_free` 释放。**低内存设备注意**：避免传入 `NULL`/`{}` 导出全库，应按 `stable_id`、`code` 或小范围 `bbox` 缩小查询范围，并通过 `tb_engine_set_cache_budget_bytes` 约束主库与扩展分片共享的 `mmap` 几何缓存预算。
 5. **并发与生命周期**：同一 `tb_engine_t*` 支持多线程并发只读查询（各线程使用独立的输出缓冲与结果槽位）；全部查询结束后调用 `tb_engine_close` 释放。
 
 ---
@@ -299,7 +320,7 @@ JSON 接口统一返回 `{"code": <i32>, "message": "<string>", "data": <object?
 
 ### 5.1 不可变发布包（`release.json`）与数据版本追踪
 
-`tools/build/release.py pack` 将引擎二进制、`.fgb` 数据集、可选 `i18n` 语言包及 `provenance.json`（记录每个上游数据源的 `id`、`version`、`acquired_from`、`sha256`、`crs`、`coverage` 与许可材料）打包为只读目录，并计算覆盖全部文件摘要的唯一 `release_id`。运行时 `open_release` 会逐项校验目标平台、版本号与 SHA-256，任一文件被篡改或架构错配均拒绝启动。
+`tools/build/release.py pack` 将引擎二进制、`.fgb` 数据集、可选 `--extension` 扩展分片（及 `.tbidx` 打包至 `data/extensions/` 并写入 `"extensions"`）、可选 `i18n` 语言包及 `provenance.json`（记录每个上游数据源的 `id`、`version`、`acquired_from`、`sha256`、`crs`、`coverage` 与许可材料）打包为只读目录，并计算覆盖全部文件摘要的唯一 `release_id`。运行时 `open_release` 会逐项校验目标平台、版本号与 SHA-256，任一文件被篡改或架构错配均拒绝启动。
 
 ### 5.2 数据更新与异常回退流程
 
@@ -333,19 +354,22 @@ JSON 接口统一返回 `{"code": <i32>, "message": "<string>", "data": <object?
 | `--lod-dir <DIR>` | 无 | 挂载 `boundaries_l0.fgb`..`boundaries.fgb` 多级目录；未显式传 `--data`/`--release` 或 `--allow-degraded-lod` 时强制要求存在 `boundaries.fgb` |
 | `--allow-degraded-lod` | `false` | 当 `--lod-dir` 缺少 `boundaries.fgb` 时，显式允许点查询降级使用 `l2`/`l1`/`l0` |
 | `--mode <in-memory\|mmap>` | `in-memory` | 引擎运行模式（`mmap` 模式须传入已编译的 `.fgb`） |
-| `--cache-mb <MiB>` | `64` | `mmap` 模式下的 LRU 几何缓存预算（MiB；设为 `0` 禁用缓存） |
-| `--i18n <DIR>` | 无 | 挂载包含 `manifest.json` 与 `<lang>.json` 的外部多语言包目录 |
+| `--cache-mb <MiB>` | `64` | 主库与扩展分片共享的 LRU 几何缓存预算（MiB；设为 `0` 禁用缓存） |
+| `--i18n <DIR>` | 无 | 挂载包含 `manifest.json` 与 `<lang>.json` 的外部多语言包目录（可重复多次，事务式叠加合并） |
+| `--extension <PATH>` | 无 | 挂载只读 ADM4–ADM5 扩展 `.fgb` 分片（自动加载旁路 `.tbidx`；可重复多次，后挂载优先） |
+| `--extension-dir <DIR>` | 无 | 发现并挂载目录 `<DIR>` 内全部分片 `.fgb`（存在 `extensions.json` 时按其顺序与校验加载） |
 | `--cors` | `false` | 为浏览器前端地图开启宽松 CORS 响应头 |
 | `-H, --host <ADDR>` | `127.0.0.1` | 监听网卡地址 |
 | `-p, --port <PORT>` | `8080` | 监听 TCP 端口 |
 
 ### 6.2 `terrabound-cli` 子命令与参数
 
-所有子命令共享数据源参数：`-d/--data <PATH>`、`--release <MANIFEST>`、`--mode <in-memory|mmap>`、`--cache-mb <MiB>`、`--i18n <DIR>`。
+所有子命令共享数据源参数：`-d/--data <PATH>`、`--release <MANIFEST>`、`--mode <in-memory|mmap>`、`--cache-mb <MiB>`、可重复 `--i18n <DIR>`、可重复 `--extension <PATH>`、`--extension-dir <DIR>`。
 
 | 子命令 | 专属参数说明 |
 | --- | --- |
-| `resolve` | `--lon <F64>`（必填）、`--lat <F64>`（必填）、`--coord <wgs84\|gcj02\|bd09>`（默认 `wgs84`）、`--snap <true\|false>`（默认 `true`）、`--snap-threshold <METERS>`（默认 `50000`）、`--lang <LOCALE>`、`--json` |
-| `boundary` | `--stable-id <ID>`、`--adm0 <ISO2>`、`--code-scheme <SCHEME>`、`--code <CODE>`、`--name <NAME>`、`--adm1 <STR>`、`--adm2 <STR>`、`--adm3 <STR>`、`--adm4 <STR>`、`--bbox <MIN_LON,MIN_LAT,MAX_LON,MAX_LAT>`、`--max-level <0..4>`、`--geojson`、`--geom-only`、`-o/--output <PATH>` |
-| `info` | 输出数据源路径、运行模式、多边形数量、已加载语言、外包矩形与加载耗时 |
+| `resolve` | `--lon <F64>`（必填）、`--lat <F64>`（必填）、`--coord <wgs84\|cgcs2000\|gcj02\|bd09>`（默认 `wgs84`）、`--snap <true\|false>`（默认 `true`）、`--snap-threshold <METERS>`（默认 `50000`）、`--lang <LOCALE>`、`--json` |
+| `boundary` | `--stable-id <ID>`、`--adm0 <ISO2>`、`--code-scheme <SCHEME>`、`--code <CODE>`、`--name <NAME>`、`--adm1`..`--adm5 <STR>`、`--bbox <MIN_LON,MIN_LAT,MAX_LON,MAX_LAT>`、`--max-level <0..5>`、`--coord <wgs84\|cgcs2000\|gcj02\|bd09>`（默认 `wgs84`）、`--output-coord <wgs84\|cgcs2000\|gcj02\|bd09>`（默认 `wgs84`）、`--geojson`、`--geom-only`、`-o/--output <PATH>` |
+| `convert` | `--lon <F64>`（必填）、`--lat <F64>`（必填）、`--from <wgs84\|cgcs2000\|gcj02\|bd09>`（必填）、`--to <wgs84\|cgcs2000\|gcj02\|bd09>`（必填）、`--json`（无需传数据集参数） |
+| `info` | 输出数据源路径、运行模式、多边形数量、已挂载扩展分片及要素数量汇总、已加载语言、外包矩形与加载耗时 |
 | `bench` | `-i/--iterations <N>`（默认 `5000`，须为正整数）；输出吞吐 QPS 及 Avg/P50/P90/P99 延迟 |

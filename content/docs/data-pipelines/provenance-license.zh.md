@@ -1,6 +1,6 @@
 ---
 title: "数据来源与许可合规"
-description: "上游数据源清单、许可证矩阵（宽松许可 vs ODbL v1.0 传染边界）与商业分发署名规范。"
+description: "上游宽松数据源清单、许可证矩阵、禁止传染与非商用条款边界及商业分发署名规范。"
 weight: 40
 ---
 
@@ -20,9 +20,9 @@ TerraBound 引擎源码、跨平台 SDK 与构建工具链均采用 [MIT 许可]
 
 ---
 
-## 上游数据源许可证分类与传染性（Share-Alike）边界
+## 上游数据源许可证矩阵
 
-> **软件代码与数据包产物的隔离边界**：**ODbL v1.0** 等数据库同等方式共享（Share-Alike）协议仅约束**数据库本身**，**绝不传染** TerraBound 的 MIT 引擎源码、C ABI、Python SDK、ETL/i18n 脚本或调用 SDK 的专有业务代码。但如果您在构建时运行了可选的 ODbL 采集脚本（`backfill_boundaries.py` 的 Overpass 多边形回填、`osm_enricher.py` 或 `ingest_dr5hn.py`），并将产出的 `.fgb` 边界库或 `<lang>.json` 语言包**对外公开分发或交付第三方**，则该合成数据包在 ODbL v1.0 下构成 **Derivative Database（衍生数据库）**，需对数据包本身履行署名、开放衍生数据库（Share-Alike）及禁止 DRM 封锁（Keep-Open）义务。
+> **纯宽松许可策略**：TerraBound 的 ETL 与 i18n 流水线仅接入商业友好的无传染数据源（`CC0`、`CC-BY 4.0`、`CC BY-IGO`、`Unicode License`、`Licence Ouverte / Etalab`、公有领域），自动拒绝 `ODbL`、`CC BY-SA` 及非商用数据集（如 GADM）。
 
 | 许可类别 | 上游数据源 | 仓库对应脚本 / 阶段 | 开源许可证 | 允许商用 | 数据包传染性（Share-Alike） | 对外分发数据包时的合规义务 |
 | --- | --- | --- | --- | :---: | :---: | --- |
@@ -31,29 +31,27 @@ TerraBound 引擎源码、跨平台 SDK 与构建工具链均采用 [MIT 许可]
 | **宽松 / 仅署名** | **geoBoundaries（`gbOpen`）** | `backfill_boundaries.py`（`by_wof_id`，`source=geoboundaries:<id>`） | 按图层：仅接受 **CC BY 3.0 IGO / CC BY 4.0 / Public Domain**；`ODbL`、`CC BY-SA`、非商用及 “Other” 图层自动拒绝 | 是 | **无** | 引用 geoBoundaries（Runfola et al. 2020）并注明各图层许可证与原始来源 |
 | **公有领域** | **Wikidata（`labels`、`P300`、`P625` 及标准编码声明）** | `fetch_concordance_i18n.py`、`enrich_wikidata_standards.py`、`enrich_concordances.py` | **CC0 1.0** | 是 | **无** | 无强制义务 |
 | **宽松 / 仅署名** | **Unicode CLDR** | `enrich_concordances.py cldr` | **Unicode License v3** | 是 | **无** | 保留 Unicode 版权与许可声明 |
-| **宽松 / 仅署名** | **GeoNames（`allCountries.txt`、`alternateNamesV2.txt`）** | `enrich_concordances.py enrich-ids`、`fetch_concordance_i18n.py` | **CC-BY 4.0** | 是 | **无** | 署名 GeoNames（`https://www.geonames.org/`） |
-| **传染型数据库（可选）** | **OpenStreetMap（Overpass / Nominatim）** | `backfill_boundaries.py`（`by_wof_id`）、`osm_enricher.py` | **ODbL v1.0** | 是 | **有（仅限数据包）** | 署名 `© OpenStreetMap contributors`，对外分发合成 `.fgb` / `<lang>.json` 时触发衍生数据库 Share-Alike 与 Keep-Open |
-| **传染型数据库（可选）** | **`dr5hn/countries-states-cities-database`（CSC-DB）** | `ingest_dr5hn.py`（`source_code='dr5hn'`、`dr5hn_places`） | **ODbL v1.0** | 是 | **有（仅限数据包）** | 履行 CSC-DB 署名；导出至 `<lang>.json`（或经 `apply_resolved_names.py` 回写至 `.fgb`）并对外分发时触发衍生数据库 Share-Alike |
+| **宽松 / 仅署名** | **GeoNames（`allCountries.txt`、`alternateNamesV2.txt`、`countryInfo.txt`）** | `enrich_concordances.py enrich-ids`、`fetch_concordance_i18n.py`、`build_adm0_meta.py` | **CC-BY 4.0** | 是 | **无** | 署名 GeoNames（`https://www.geonames.org/`） |
 | **传染型文本（可选）** | **Wikipedia 词条与列表表格** | `fetch_wikipedia_places.py`、`evidence_enricher.py` | **CC BY-SA 4.0** *（注：Wikidata API 返回的结构化标签与跨语言标题指针为 CC0）* | 是 | **视摘录方式而定** | 单纯事实性地名通常不构成独创性表达；若法务要求极致零传染，亦可一并停用 `wikipedia` / `web_evidence`，仅保留 `wikidata`（`CC0`） |
 | **非商业受限（严禁误用）** | **GADM (`gadm.org`)** | *（仓库未内置；切勿用于商业包）* | **GADM 非商业专有许可** | **否** | — | **严禁商业使用与再分发**（除非单独向 GADM 采购商业授权） |
 
 ---
 
-## OSM 与 CSC-DB（`dr5hn`）的无传染替代补全方案
+## 宽松许可边界补洞与多语言覆盖方案
 
-若您需要构建**100% 无 Share-Alike 传染义务的纯商业宽松版数据包**（仅使用 `CC0`、`CC-BY 4.0`、`Unicode License` 及本国官方开放/权威数据），可完全剔除 OSM 与 CSC-DB，并采用以下替代方案补全对应数据：
+当前完整构建流水线仅使用商业友好的宽松/开放数据源（`CC0`、`CC-BY 4.0`、`Unicode License` 及本国官方开放/权威数据）：
 
-### 1. 替代 OSM 缺失区县多边形回填（`etl/backfill_boundaries.py`）
+### 1. 缺失区县多边形宽松回填（`etl/backfill_boundaries.py`）
 
-`backfill_boundaries.py` 默认只使用宽松源，按以下顺序执行：
+`backfill_boundaries.py` 仅使用宽松数据源，按以下顺序执行：
 
 1. 本地精选图层（`--local-backfill-dir`，由 `etl/fetch_permissive_boundaries.py` 拉取）。
 2. Natural Earth 10m Admin-0/Admin-1（`CC0`）。
-3. geoBoundaries `gbOpen`，按每个图层的 `boundaryLicense` 过滤。
+3. geoBoundaries `gbOpen`，按每个图层的 `boundaryLicense` 严格过滤。
 
-OSM Overpass 仅在 `--enable-osm` 时执行；OSM 关闭时，会自动剔除输出文件中已有的 `osm:*`/`ODbL` 条目。每条记录都带 `source` 与 `license` 字段。
+保存输出前会自动过滤并剔除任何历史残留的非宽松或 Share-Alike 条目（`ODbL`、`CC BY-SA`、非商用或 GADM）。每条记录都带 `source` 与 `license` 字段。
 
-2026-11-27 对 WOF 全量纯点位缺口清单（472 条）实测。其中 237 条属于已排除的 `TW`/`HK`，适用范围内共 235 条。作为对照，此前 OSM 版共补 114 条，其中 21 条属于 `TW`。
+2026-11-27 对 WOF 全量纯点位缺口清单（472 条，其中 237 条属于已排除的 `TW`/`HK`，适用范围内共 235 条）实测结果：
 
 | 结果 | 数量 | 明细 |
 | --- | ---: | --- |
@@ -111,15 +109,15 @@ OSM Overpass 仅在 `--enable-osm` 时执行；OSM 关闭时，会自动剔除�
 - US Census TIGER 不覆盖自由联合邦（`FM`、`MH`、`PW`）。
 - IGN ADMIN EXPRESS 不覆盖 `NC`、`PF`。
 
-### 2. 替代 OSM 与 CSC-DB 的多语言地名补全及交叉验证（`i18n/`）
+### 2. 多语言地名宽松补全与交叉核验（`i18n/`）
 
-在全球 49,188 个实体中，`dr5hn`（`0%～0.78%`）与 `osm`（`0.01%～1.55%`）合计仅占最终采用译名的不足 `2%`，其余 98% 以上均已被前序宽松权威源覆盖。完全不依赖 ODbL 的替代补全组合均已内置在 `i18n/` 中：
+`i18n/` 工具链完全基于宽松数据源完成全球多语言词典构建与交叉验证：
 
-1. **无传染补齐 `gn:id` 与 `wd:id` 关联键**：运行 `enrich_concordances.py enrich-ids --geonames-all data/geonames/allCountries.txt --resolve-wd-from-gn --search-wikidata`（基于 `CC-BY 4.0` 的 GeoNames 离线全量表 + `CC0` 的 Wikidata 接口做空间距离与名称关联），替代 `ingest_dr5hn.py` 的空间匹配与 `osm_enricher.py --nominatim-missing`。
+1. **补齐 `gn:id` 与 `wd:id` 关联键**：运行 `enrich_concordances.py enrich-ids --geonames-all data/geonames/allCountries.txt --resolve-wd-from-gn --search-wikidata`（基于 `CC-BY 4.0` 的 GeoNames 离线全量表 + `CC0` 的 Wikidata 接口做空间距离与名称关联）。
 2. **全量拉取宽松权威多语言词条**：组合运行 `enrich_concordances.py cldr`（`Unicode License`）与 `fetch_concordance_i18n.py --alternate-names data/geonames/alternateNamesV2.txt --refresh-sitelinks`（拉取 `CC0` 的 Wikidata 多语言 `labels`、跨语言标题以及 `P36` 首府驻地 / `P138` 得名实体回溯译名，配合 `CC-BY 4.0` 的 GeoNames 离线多语言表），并结合 WOF 原生 `name:<lang>_x_preferred` 属性（`CC0` / `CC-BY 4.0`）完成多源交叉核验（`is_verified`）。
-3. **繁体中文（`zh-hk`）与长尾语种无传染兜底**：运行 `enrich_zhhk_opencc.py`（基于 Apache-2.0 的 OpenCC `s2hk` 将已核验简中权威译名转换为香港繁体，直接替代 `osm` 占比最高的 `zh-hk` 缺口），最后运行 `transliterator.py`（MIT 纯规则音译 + 标准政区后缀翻译）实现 100% 覆盖。
+3. **繁体中文（`zh-hk`）与长尾语种无传染兜底**：运行 `enrich_zhhk_opencc.py`（基于 Apache-2.0 的 OpenCC `s2hk` 将已核验简中权威译名转换为香港繁体），最后运行 `transliterator.py`（MIT 纯规则音译 + 标准政区后缀翻译）实现 100% 覆盖。
 
-### 3. 替代 CSC-DB 坐标缓存与 OSM `ISO 3166-2` 行政代码
+### 3. 地点坐标与标准行政编码来源
 
-- **地点中心点坐标补全**：使用 **Wikidata `P625` 坐标声明（`CC0`）**（在未导入 `dr5hn_places` 时，`fetch_wikipedia_places.py --backfill-from-wikidata` 会自动直接向 Wikidata 批量拉取 `P625` 坐标）以及 **GeoNames `allCountries.txt`（`CC-BY 4.0`）** 替代 `dr5hn_places`。
-- **`ISO 3166-2` 与各国标准行政代码**：使用 `enrich_wikidata_standards.py` 从 Wikidata 批量提取 **`P300`（`ISO 3166-2`，覆盖 4,168+ 政区）及 40 余种国家标准编码（全部为 `CC0`）**，配合 `enrich_concordances.py cldr` 中的 Unicode CLDR 一级区划编码。
+- **地点中心点坐标补全**：使用 **Wikidata `P625` 坐标声明（`CC0`）**（通过 `fetch_wikipedia_places.py --backfill-from-wikidata` 自动批量拉取）以及 **GeoNames `allCountries.txt`（`CC-BY 4.0`）**。
+- **`ISO 3166-2` 与各国标准行政编码**：使用 `enrich_wikidata_standards.py` 从 Wikidata 批量提取 **`P300`（`ISO 3166-2`，覆盖 4,168+ 政区）及 40 余种国家标准编码（全部为 `CC0`）**，配合 `enrich_concordances.py cldr` 中的 Unicode CLDR 一级区划编码。

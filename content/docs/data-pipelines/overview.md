@@ -41,5 +41,7 @@ pip install -r requirements.txt
 ## Guide Index
 
 - **[ETL & Boundary Stitching](../etl-boundaries/)**: WOF downloader, permissive polygon backfill, authoritative Tianditu China overlay replacement, custom `adm4` import, and disputed-border clipping.
-- **[Multi-Language Dictionaries (i18n)](../i18n-dictionaries/)**: Config-driven and SQLite-backed multilingual pipeline with permissive-only commercial build mode.
-- **[Provenance & License Matrix](../provenance-license/)**: Upstream dataset licenses (Permissive vs. ODbL v1.0 Share-Alike boundaries) and attribution requirements.
+- **[China Villages ADM4–ADM5 Pipeline](../china-villages/)**: Provincial ADM4/ADM5 `.fgb` + `.tbidx` runtime extension shards, CRS de-offsetting (`GCJ-02`/`BD-09` → `WGS-84`), NBS 5-level verification, and Chinese i18n packs.
+- **[Multi-Language Dictionaries (i18n)](../i18n-dictionaries/)**: Config-driven and SQLite-backed multilingual pipeline using permissive upstream sources.
+- **[ADM0 Country Metadata (`adm0_meta.json`)](../adm0-metadata/)**: Locale-invariant ISO codes, E.164 calling codes, flag emojis, currencies, and postal validation regexes sidecar.
+- **[Provenance & License Matrix](../provenance-license/)**: Upstream permissive dataset licenses and attribution requirements.

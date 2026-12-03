@@ -73,9 +73,12 @@ For converting custom GIS GeoJSON layers or downloading/stitching Who's On First
 | `-i, --input <PATH>` | Yes | — | Input Schema 1 `.geojson`/`.json` or `.fgb` file |
 | `-o, --output <PATH>` | Unless `--lod-dir` | — | Output `.fgb` (or `.geojson`/`.json`) path; written to a staging file, reloaded, and verified entity-by-entity before atomic rename |
 | `-s, --simplify <DEG>` | No | `0.0` | Shared-boundary-preserving Visvalingam-Whyatt tolerance in degrees (`0.0` = lossless original coordinates) |
-| `--max-level <0..4>` | No | None (keep all) | Dissolve polygons deeper than `<level>` into their parent administrative unit (`0`=country, `1`=ADM1, `2`=ADM2, `3`=ADM3, `4`=ADM4) |
-| `--lod-dir <DIR>` | Unless `--output` | — | Build 4 progressive map tiers (`boundaries.fgb` `0.0°`, `boundaries_l2.fgb` `0.001°`, `boundaries_l1.fgb` `max_level=1, 0.01°`, `boundaries_l0.fgb` `max_level=0, 0.05°`) in a temporary staging dir and commit atomically; fails non-zero if any tier fails |
+| `--max-level <0..5>` | No | None (keep all) | Dissolve polygons deeper than `<level>` into their parent administrative unit (`0`=country, `1`=ADM1, `2`=ADM2, `3`=ADM3, `4`=ADM4, `5`=ADM5) |
+| `--lod-dir <DIR>` | Unless `--output` or `--index-*` | — | Build 4 progressive map tiers (`boundaries.fgb` `0.0°`, `boundaries_l2.fgb` `0.001°`, `boundaries_l1.fgb` `max_level=1, 0.01°`, `boundaries_l0.fgb` `max_level=0, 0.05°`) in a temporary staging dir and commit atomically; fails non-zero if any tier fails |
 | `--skip-l3` | No | `false` | Skip writing `boundaries.fgb` inside `--lod-dir` when reusing a separate full-precision `--data` file at server startup |
+| `--build-sidecar-index` | No | `false` | Emit a read-only `<output>.tbidx` sidecar attribute index alongside a compiled `--output <file.fgb>` |
+| `--index-fgb <PATH>` | Standalone mode | — | Build a read-only `.tbidx` sidecar index for an existing `.fgb` without modifying the `.fgb` file ([ADM4–ADM5 Extensions](../extensions-adm4-adm5/)) |
+| `--index-fgb-dir <DIR>` | Standalone mode | — | Build `.tbidx` sidecar indexes for all `*.fgb` files inside `<DIR>` without modifying source `.fgb` files |
 
 ---
 
@@ -115,6 +118,7 @@ Builds a `release` workspace binary set, verifies the dataset (single master `.f
 | `pack --lod-dir <DIR>` | One of `--data` / `--lod-dir` | Input LOD directory containing `boundaries.fgb` and optional `boundaries_l0.fgb`..`boundaries_l2.fgb` (bundled into `<output>/data/` and declared in `release.json` `lods`) |
 | `pack --provenance <PATH>` | Yes | `provenance.json` (`schema_version: 1`) listing upstream sources, SHA-256 digests, CRS, coverage, and local `license_materials` |
 | `pack --i18n <DIR>` | No | Optional language pack directory containing `manifest.json` and `<lang>.json` files |
+| `pack --extension <PATH>` | No (repeatable) | Stage ADM4–ADM5 extension `.fgb` shards (plus sibling `.tbidx` if present) into `data/extensions/` and record `"extensions"` in `release.json` |
 | `pack --output <DIR>` | Yes | New destination directory (must not already exist) |
 | `verify <MANIFEST>` | Yes | Verify `release_id` and every file's byte size & SHA-256 digest in an existing `release.json` |
 
@@ -150,6 +154,7 @@ Combines verified cross-compiled targets (`build.json` + `architecture.json`), a
 | `pack --data <PATH>` | One of `--data` / `--lod-dir` | Compiled `.fgb` matching `dataset-binding.json` |
 | `pack --lod-dir <DIR>` | One of `--data` / `--lod-dir` | LOD directory containing `boundaries.fgb` (matching `dataset-binding.json`) and `boundaries_l0.fgb`..`boundaries_l2.fgb` |
 | `pack --i18n <DIR>` | Yes | Language pack directory produced by `prepare_release_languages.py` |
+| `pack --extension <PATH>` | No (repeatable) | Stage ADM4–ADM5 extension `.fgb` shards (plus sibling `.tbidx` if present) into `data/extensions/` |
 | `pack --provenance <PATH>` | Yes | Upstream `provenance.json` |
 | `pack --output-root <DIR>` | Yes | Output parent directory (`<output-root>/<target>/release.json`; strips non-runtime repo files such as `docs/`, `CHANGELOG.md`, `Cargo.lock`, and `examples/`) |
 | `archive <DIRECTORY> <OUTPUT>` | Yes | Compress `<DIRECTORY>` into a deterministic `.zip` or `.tar.gz` archive using clean `<os>-<arch>` prefix names (e.g., `terrabound-1.0.0-linux-amd64`, without `unknown`) |

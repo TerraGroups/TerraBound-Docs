@@ -69,46 +69,42 @@ python etl/hierarchy_manager.py --config path/to/config.json --root path/to/data
 
 ### 1.3 `backfill_boundaries.py` —— WOF 缺失多边形补充回填工具
 
-面向全球 WOF 构建的可选增强脚本：针对 WOF 中仅有中心点（Point）而缺多边形的区县/省州记录，以及缺失国家级边界的地区（`KO`/`XK`），按 ① 本地宽松 GeoJSON 目录 → ② Natural Earth 10m Admin-0/Admin-1（`CC0`）→ ③ 经 `boundaryLicense` 过滤的 geoBoundaries `gbOpen` → ④ 可选 OSM Overpass（`ODbL`，默认关闭）的顺序补全；每个阶段只处理前序阶段尚未填补的 `wof_id`。全部多边形通过 `check_geometry` 校验后写入 `supplemental_boundaries.json` 供 `stitcher.py` 消费，每条记录带 `source` 与 `license` 字段。
+面向全球 WOF 构建的可选增强脚本：针对 WOF 中仅有中心点（Point）而缺多边形的区县/省州记录，以及缺失国家级边界的地区（`KO`/`XK`），按 ① 本地宽松 GeoJSON 目录 → ② Natural Earth 10m Admin-0/Admin-1（`CC0`）→ ③ 经 `boundaryLicense` 过滤的 geoBoundaries `gbOpen` 的顺序补全；每个阶段只处理前序阶段尚未填补的 `wof_id`。全部多边形通过 `check_geometry` 校验后写入 `supplemental_boundaries.json` 供 `stitcher.py` 消费，每条记录带 `source` 与 `license` 字段。
 
-> **ODbL v1.0 授权传染说明与无传染替代方案**：
+> **纯宽松许可强制闸门**：
 > - 国家级补洞（`by_country`：`KO`/`XK`）来自 **Natural Earth 10m（`CC0`）**。`BQ`、`SJ` 在 Natural Earth 10m 中并入荷兰/挪威，不存在独立 Admin-0，脚本不会为其产出多边形。
-> - 区县/省州级补洞（`by_wof_id`）默认仅来自宽松源。2026-11-27 对全量缺口清单（472 条，排除 `TW`/`HK` 后 235 条）实测：本地精选图层补全 153 条（HDX COD-AB `CC BY-IGO`、US Census TIGER 公有领域、Géorep / IGN Licence Ouverte、法属波利尼西亚 `CC-BY`），geoBoundaries 44 条，Natural Earth Admin-1 4 条，合计 201 条。适用范围内仍未补全的 34 条没有宽松数据源（如 `LS` 选区、1995 年前的 `AM` 旧区、`TT` ward、`TK` 环礁，以及 WOF 国家标注错误的记录），由 `stitcher.py --fallback-missing-counties` 以 WOF 原生上级多边形覆盖。各数据源记录数、许可证、署名文本与完整清单见 [`data/PROVENANCE.zh.md`](../provenance-license/)。
-> - 仅当显式开启 `--enable-osm`（或 `compliance.source_switches.osm=true`）时才会写入 `osm:*`（`ODbL v1.0`）记录；将其编入对外分发的 `.fgb` 会使该数据包构成 ODbL **衍生数据库**（MIT 引擎/SDK 与宿主代码不受传染）。**OSM 关闭时脚本会自动剔除 `--output` 中已有的 `osm:*`/`ODbL` 条目**，否则这些条目会占住 `wof_id` 阻止宽松源补全，又会被 `stitcher.py` 丢弃。切勿在商业产品中使用禁止商用的 GADM（`gadm.org`）。
+> - 区县/省州级补洞（`by_wof_id`）仅来自宽松源。2026-11-27 对全量缺口清单（472 条，排除 `TW`/`HK` 后 235 条）实测：本地精选图层补全 153 条（HDX COD-AB `CC BY-IGO`、US Census TIGER 公有领域、Géorep / IGN Licence Ouverte、法属波利尼西亚 `CC-BY`），geoBoundaries 44 条，Natural Earth Admin-1 4 条，合计 201 条。适用范围内仍未补全的 34 条没有宽松数据源（如 `LS` 选区、1995 年前的 `AM` 旧区、`TT` ward、`TK` 环礁，以及 WOF 国家标注错误的记录），由 `stitcher.py --fallback-missing-counties` 以 WOF 原生上级多边形覆盖。各数据源记录数、许可证、署名文本与完整清单见 [`data/PROVENANCE.zh.md`](../provenance-license/)。
+> - 脚本保存前会自动过滤并清理 `--output` 中任何非宽松或传染型条款条目（如 `ODbL`、`CC BY-SA`、非商用或 GADM）。切勿在商业产品中使用禁止商用的 GADM（`gadm.org`）。
 
 ```bash
 # 拉取 config.json 中声明的宽松精选图层（HDX COD-AB、TIGER、Géorep、IGN 等）
 python etl/fetch_permissive_boundaries.py
 
-# 默认无传染模式运行（本地精选图层 + Natural Earth 10m CC0 + 经许可证过滤的 geoBoundaries gbOpen；默认关闭 OSM）
+# 宽松模式运行（本地精选图层 + Natural Earth 10m CC0 + 经许可证过滤的 geoBoundaries gbOpen）
 python etl/backfill_boundaries.py \
   --gaps data/wof_raw/wof_boundary_gaps.json \
   --local-backfill-dir data/wof_raw/permissive_boundaries \
   --output data/wof_raw/supplemental_boundaries.json
 
-# 可选：从 WOF 归档重新提取纯点位缺口清单，并清理已有输出中的历史 OSM/ODbL 记录
+# 可选：从 WOF 归档重新提取纯点位缺口清单后再执行宽松源补全
 python etl/backfill_boundaries.py \
   --extract-gaps-from data/wof_raw/whosonfirst-data-admin-latest.tar \
   --gaps data/wof_raw/wof_boundary_gaps.json \
-  --purge-osm \
   --output data/wof_raw/supplemental_boundaries.json
 ```
 
 | 参数 | 默认值 | 功能说明 |
 | --- | --- | --- |
-| `--config <PATH>` | `etl/config.json` | ETL 配置文件路径（`compliance.source_switches.osm` 默认为 `false`） |
+| `--config <PATH>` | `etl/config.json` | ETL 配置文件路径 |
 | `--gaps <PATH>` | `data/wof_raw/wof_boundary_gaps.json` | 输入缺口清单 JSON（含 `point_records`：`wof_id`、`wd_id`、`placetype`、`iso_country`、`name`、`coords`） |
 | `--extract-gaps-from <PATH>` | 无 | 扫描 WOF `.db` 或 `.tar*` 归档包自动提取/刷新 `--gaps` 清单 |
 | `--local-backfill-dir <DIR>` | 无 | 宽松 `<ISO2>_*.geojson` 目录，通常为 `fetch_permissive_boundaries.py` 的输出。目录中的 `sources.json` 清单提供每个文件的 `source`、`license` 与 `placetypes`；清单许可证未通过闸门的文件会被跳过，无清单条目的文件标记为 `local_verified_permissive` |
 | `--output <PATH>` | `data/wof_raw/supplemental_boundaries.json` | 输出补充多边形文件（含 `by_wof_id` 与 `by_country`），`stitcher.py` 会自动读取 |
 | `--enable-geoboundaries` / `--disable-geoboundaries` | `true`（取自配置） | 开关 geoBoundaries `gbOpen` 补全（自动核验 `boundaryLicense`，严格拒绝 `ODbL`/`CC BY-SA`/非商用图层） |
 | `--enable-natural-earth` / `--disable-natural-earth` | `true`（取自配置） | 开关 Natural Earth 10m Admin-0（`KO`/`XK`）与 Admin-1（`region` 缺口）`CC0` 补全 |
-| `--enable-osm` / `--disable-osm` | `false`（取自配置） | 开关可选的 `ODbL-1.0` OpenStreetMap Overpass 补全 |
-| `--purge-osm` | `false` | 保存前剔除已有 `--output` 中的 `osm:*` / `ODbL` 条目（OSM 关闭时自动执行；OSM 开启时用于强制重新拉取） |
 | `--rebuild` | `false` | 忽略已有 `--output`，按当前启用的数据源全部重建（新增或调整数据源后使用） |
 | `--cache-dir <DIR>` | `data/wof_raw/.backfill_cache` | Natural Earth / geoBoundaries 下载响应的磁盘缓存；删除该目录即可刷新上游数据 |
 | `--no-cache` | `false` | 始终重新下载，不使用 `--cache-dir` |
-| `--batch-size <N>` | `30` | 开启 `--enable-osm` 时单次 Overpass 请求批量查询的 Wikidata QID 数量 |
 
 所有数据源都受以下匹配守卫约束：
 
@@ -191,7 +187,6 @@ python etl/stitcher.py \
 | `--allow-partial-layers` | 否 | `false` | 当 `custom_overlays` 配置的部分图层文件未下载/缺失时，默认报错提示补全并列出影响；传此参数可打印影响告警并强制降级构建 |
 | `--repair-wof` | 否 | `false` | 对原始 WOF 归档中的未闭合环、跨 `±180°` 经线多边形与轻微自交执行自动清理/切分修复（无法修复的记录予以跳过） |
 | `--supplemental-boundaries <PATH>` | 否 | `data/wof_raw/supplemental_boundaries.json`（若存在） | 指定 `backfill_boundaries.py` 生成的补充多边形 JSON 路径 |
-| `--enable-osm` / `--disable-osm` | 否 | `compliance.source_switches.osm`（`false`） | 允许或过滤 `--supplemental-boundaries` 中的 `ODbL-1.0` `osm:*` 记录（Natural Earth 与 geoBoundaries 等宽松记录始终保留） |
 | `--fallback-missing-counties` | 否 | `false` | 处理 WOF `.tar*` 时，对无 `county` 多边形的国家按 `macrocounty → region → country` 顺序降级输出上级行政面。对 `--supplemental-boundaries` 涉及的国家（常常只有部分区县被补全），会逐级输出“更细层级未覆盖的剩余部分”（剔除细碎条带），确保部分补全不会造成空洞 |
 | `--quantize <DECIMALS>` | 否 | 已禁用 | 当前禁用（传入会抛 `ValueError`），默认无损保留原始双精度浮点坐标 |
 
@@ -203,6 +198,8 @@ python etl/stitcher.py \
 - `mandatory_excluded_countries`（`string[]`）：需从 WOF 中剔除几何边界的国家/地区代码（如 `["CN", "TW", "HK", "MO"]`）。传入 `--wof-source` 时，这些国家的 WOF 属性仍会被提取至 `WofEnrichmentIndex`（依次按 **① 代码精确匹配 → ② 层级 + 归一化名称匹配 → ③ 空间代表点/最大重叠面积** 关联），用于为 `custom_overlays` 补充多语言名称与 `wd:id`/`gn:id` 外部编号。
 
 ### 2.2 `custom_overlays[]`
+
+> **说明**：此处的 `custom_overlays` 用于在 `TerraBound-Data` 编译阶段替换特定国家的底图边界或直接将 `adm4` 编入主库；若需在不重编全球 `.fgb` / `release.json` 的前提下于运行期动态追加 `ADM4`–`ADM5` 精细层级分片，请参见 [运行期 ADM4–ADM5 扩展切片](../../engine/extensions-adm4-adm5/)。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
