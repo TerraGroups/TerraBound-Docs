@@ -12,3 +12,4 @@ serve:
 
 build:
 	env -u HUGO_MODULE_REPLACEMENTS GOWORK=off HUGO_MODULE_WORKSPACE=off $(HUGO) --cleanDestinationDir --gc --minify --environment production --printPathWarnings
+	python3 scripts/generate_llms_full.py
